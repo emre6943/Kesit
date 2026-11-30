@@ -28,7 +28,7 @@ Usage: kesit [COMMAND]
 
 Commands:
   (none)     Run the tray daemon (global hotkey, tray menu)
-  capture    Capture the monitor under the cursor and annotate a selection
+  capture    Freeze every monitor and annotate a selection
   settings   Open the settings window
   edit FILE  Open the editor on an existing image
 

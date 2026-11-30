@@ -25,13 +25,13 @@ names, machine paths, signing identities or team IDs in tracked files.
 |---|---|
 | `src/main.rs` | Argument dispatch |
 | `src/daemon.rs` | Tray, hotkey, child processes, config reload (settings exit + 5 s mtime poll) |
-| `src/capture.rs` | Monitor pick, grab, selection overlay |
+| `src/capture.rs` | Grab of every monitor, one overlay window per monitor, stitching the selection |
 | `src/editor/` | Annotation editor: `mod.rs` (state, shortcuts, copy/save), `canvas.rs` (painting, pointer, text field), `toolbar.rs`, `tests.rs` (headless egui frames) |
 | `src/annotate.rs` | Annotation model, shared geometry, pixelate, text metrics, full-resolution rasteriser |
 | `src/shapes.rs` | Hit-testing, handles, move/resize geometry, undo history (pure, tested) |
 | `src/icons.rs` | Toolbar icons drawn with the egui painter |
 | `src/lock.rs` | Daemon and overlay file locks |
-| `src/geometry.rs` | Selection → physical crop, window sizing (pure, tested) |
+| `src/geometry.rs` | Selection → per-monitor crops (`stitch`), window sizing (pure, tested) |
 | `src/platform.rs` | Cursor position, NSWindow level/frame/activation (macOS), X11 pointer (Linux) |
 | `src/settings.rs`, `src/config.rs`, `src/hotkey.rs`, `src/autostart.rs`, `src/export.rs` | As named |
 
@@ -87,6 +87,12 @@ in README.md; mount the repo read-only and set `CARGO_TARGET_DIR=/tmp/target`).
   `NSScreenSaverWindowLevel` and the screen frame directly; eframe's `AlwaysOnTop` is only
   `NSFloatingWindowLevel`. Focus/activation happens from the second frame, after eframe has shown
   the painted window.
+- **One overlay window per monitor:** a window cannot span displays when "Displays have separate
+  Spaces" is on. The cursor's monitor is the root viewport (it takes focus); the others are
+  immediate viewports, found for the NSWindow tweaks by their title (`Kesit overlay N`). A drag
+  stays with the window that got the press, whose positions run past its edges, so selections
+  are kept in global logical points. Non-key overlays show the arrow cursor until clicked
+  (AppKit cursor rects only apply to the key window).
 - **Child windows use the Accessory activation policy** (no Dock icon). They are activated
   explicitly with `NSApplication::activate`; if focus ever fails, Esc will not reach the overlay
   until it is clicked.
