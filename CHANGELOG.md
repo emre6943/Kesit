@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 - Capture freezes every monitor, not only the one under the cursor: select on any of them, or
   drag across monitors to get one stitched image (scaled to the sharpest monitor it covers).
   Enter or a double-click takes the whole monitor the pointer is on; the editor opens on the
@@ -27,5 +29,6 @@ All notable changes to this project are documented in this file. The format is b
 - Release packages: a signed universal `Kesit.app` (zip and dmg), a Linux tarball, `SHA256SUMS`,
   a Homebrew cask and an install script.
 
-[Unreleased]: https://github.com/emre6943/Kesit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/emre6943/Kesit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/emre6943/Kesit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/emre6943/Kesit/releases/tag/v0.1.0
