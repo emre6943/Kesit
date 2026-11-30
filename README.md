@@ -18,7 +18,8 @@ screen, mark it up, then copy or save it.
 
 - Global hotkey and a menu bar (tray) icon; the background process uses no GPU and stays near
   zero CPU.
-- Freezes the monitor under the cursor, so menus and hover states stay put while you select.
+- Freezes every monitor, so menus and hover states stay put while you select; a selection can
+  span monitors.
 - Arrow, rectangle, ellipse, pen, highlighter, text and pixelate tools.
 - Every annotation stays editable: select, move, resize, recolour, delete, with undo and redo.
 - Exports at the full resolution of the capture.
@@ -114,7 +115,7 @@ selection; any number of editors can be open at once.
 | Command | What it does |
 |---|---|
 | `kesit` | Background process: global hotkey and tray menu. No window, no Dock icon. |
-| `kesit capture` | Freezes the monitor under the cursor and opens the editor on the selection. |
+| `kesit capture` | Freezes every monitor and opens the editor on the selection. |
 | `kesit edit <image>` | Opens the editor on an existing image. Saving writes a new file. |
 | `kesit settings` | Opens the settings window. |
 
@@ -180,11 +181,11 @@ written only when Kesit runs from an `.app` bundle.
 
 ## Linux notes
 
-- **X11:** global hotkey, capture of the monitor under the cursor, overlay, clipboard, tray and
+- **X11:** global hotkey, capture of every monitor, overlay, clipboard, tray and
   autostart are implemented.
 - **Wayland:** compositors do not let applications register global hotkeys or read the global
   cursor position. Bind a desktop shortcut (for example GNOME Settings → Keyboard → Custom
-  Shortcuts) to `kesit capture`; it captures the primary monitor. The tray menu works where the
+  Shortcuts) to `kesit capture`; the primary monitor's overlay gets keyboard focus. The tray menu works where the
   desktop shows tray icons.
 - **Status:** Kesit is developed on macOS. The Linux build compiles and its tests pass in CI, but
   the X11 and Wayland paths (capture, overlay, clipboard, tray, autostart) have had little or no

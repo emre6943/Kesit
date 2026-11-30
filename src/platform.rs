@@ -79,8 +79,34 @@ mod macos {
         let Some(mtm) = MainThreadMarker::new() else {
             return false;
         };
-        let (Some(window), Some(primary_h)) = (ns_window(mtm, frame), primary_screen_height(mtm))
-        else {
+        match ns_window(mtm, frame) {
+            Some(window) => configure_overlay(mtm, &window, screen, focus),
+            None => false,
+        }
+    }
+
+    /// [`setup_overlay_window`] for an extra overlay viewport, which eframe
+    /// gives no window handle for: finds this app's window titled `title`.
+    /// Never takes focus; the first click on it does.
+    pub fn setup_overlay_window_titled(title: &str, screen: ScreenRect) -> bool {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return false;
+        };
+        let windows = NSApplication::sharedApplication(mtm).windows();
+        let found = windows.iter().find(|w| w.title().to_string() == title);
+        match found {
+            Some(window) => configure_overlay(mtm, &window, screen, false),
+            None => false,
+        }
+    }
+
+    fn configure_overlay(
+        mtm: MainThreadMarker,
+        window: &NSWindow,
+        screen: ScreenRect,
+        focus: bool,
+    ) -> bool {
+        let Some(primary_h) = primary_screen_height(mtm) else {
             return false;
         };
         window.setLevel(OVERLAY_WINDOW_LEVEL);
@@ -92,7 +118,7 @@ mod macos {
         window.setHasShadow(false);
         window.setFrame_display(to_cocoa(screen, primary_h), true);
         if focus {
-            activate(mtm, &window);
+            activate(mtm, window);
         }
         true
     }
@@ -152,6 +178,10 @@ mod linux {
     /// The window was created at the monitor's position; full-screening it
     /// there (via a viewport command) is enough on X11/Wayland.
     pub fn setup_overlay_window(_frame: &eframe::Frame, _screen: ScreenRect, _focus: bool) -> bool {
+        false
+    }
+
+    pub fn setup_overlay_window_titled(_title: &str, _screen: ScreenRect) -> bool {
         false
     }
 

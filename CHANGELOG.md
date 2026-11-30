@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Capture freezes every monitor, not only the one under the cursor: select on any of them, or
+  drag across monitors to get one stitched image (scaled to the sharpest monitor it covers).
+  Enter or a double-click takes the whole monitor the pointer is on; the editor opens on the
+  monitor where the selection ended.
+
 ## [0.1.0] - 2026-11-27
 
 ### Added
