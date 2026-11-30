@@ -1,6 +1,6 @@
 cask "kesit" do
-  version "0.1.0"
-  sha256 "0b0e034264d3beb3e550a3c4fcf168d25c3586fc48cd2628479bf1f6fa471175"
+  version "0.2.0"
+  sha256 "88063712f9ac3755e1b6a1aae3f1e8d2923afb48eef2f5e0e149c67b19592617"
 
   url "https://github.com/emre6943/Kesit/releases/download/v#{version}/Kesit-#{version}-macos-universal.zip"
   name "Kesit"
