@@ -1,5 +1,5 @@
 //! Annotated export (AVAssetReader → `annotate::render` per frame →
-//! AVAssetWriter) and file clipboard. OWNER: video agent.
+//! AVAssetWriter) and file clipboard.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};

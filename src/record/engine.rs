@@ -1,5 +1,4 @@
 //! ScreenCaptureKit → AVAssetWriter recorder (H.264 MP4, no audio).
-//! OWNER: engine agent. Public API below is the contract; keep it.
 //!
 //! An `SCStream` delivers BGRA frames of the region on a private serial
 //! dispatch queue to `StreamOutput`, which retimes them (pauses leave no gap,
@@ -70,8 +69,6 @@ pub struct Recorder {
 // the writer objects are only touched through the `Mutex<State>`.
 unsafe impl Send for Recorder {}
 
-// Used by `record::control` (UI agent), not wired up yet.
-#[allow(dead_code)]
 impl Recorder {
     /// Starts recording `target` into the MP4 file `out` (overwritten).
     /// The calling process's own windows are excluded from the video.

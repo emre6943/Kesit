@@ -1,7 +1,7 @@
 ---
 title: Screen recording with an annotation viewer
 date: 2026-12-02
-status: in-progress
+status: implemented
 ---
 
 # Screen recording with an annotation viewer

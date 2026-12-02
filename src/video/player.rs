@@ -1,4 +1,4 @@
-//! AVPlayer + AVPlayerItemVideoOutput playback. OWNER: video agent.
+//! AVPlayer + AVPlayerItemVideoOutput playback.
 
 use std::path::Path;
 use std::time::Duration;
