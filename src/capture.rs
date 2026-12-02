@@ -441,6 +441,14 @@ impl Overlay<'_> {
         {
             self.drag = None;
             let end = global.unwrap_or(drag.current);
+            // A click without a drag takes the whole monitor it landed on.
+            if drag.start.distance(end) <= geometry::MIN_SELECTION_POINTS {
+                let m = self.shot.monitor_at(drag.start).unwrap_or(i);
+                if let Some(stitch) = self.whole_monitor(m) {
+                    self.finish(&ctx, stitch, m);
+                    return;
+                }
+            }
             if let Some(stitch) = self.stitch(drag.start, end) {
                 let m = self.shot.monitor_at(end).unwrap_or(i);
                 self.finish(&ctx, stitch, m);
@@ -500,7 +508,7 @@ fn crosshair(painter: &egui::Painter, view: Rect, p: Pos2) {
 
 /// The usage hint at the top centre, until the first drag.
 fn hint(painter: &egui::Painter, view: Rect) {
-    let text = "Drag to select  ·  Enter for full screen  ·  Esc to cancel";
+    let text = "Drag to select  ·  Click or Enter for full screen  ·  Esc to cancel";
     let galley = painter.layout_no_wrap(text.into(), FontId::proportional(14.0), Color32::WHITE);
     let pad = vec2(14.0, 8.0);
     let size = galley.size() + pad * 2.0;
@@ -640,6 +648,27 @@ mod tests {
             )
         );
         assert_eq!(sel.stitch.scale, 1.0);
+    }
+
+    #[test]
+    fn single_click_selects_that_monitor() {
+        let shot = shot();
+        let mut result = None;
+        let mut o = Overlay::new(&shot, &mut result);
+        let p = pos2(100.0, 100.0);
+        let _ = run_frames(
+            &mut o,
+            &egui::Context::default(),
+            0,
+            vec![
+                vec![Event::PointerMoved(p)],
+                vec![press(p, true)],
+                vec![press(p, false)],
+            ],
+        );
+        let sel = result.expect("selection");
+        assert_eq!(sel.monitor, 0);
+        assert_eq!(only_crop(&sel).1.width, 1000);
     }
 
     #[test]
