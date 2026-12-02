@@ -355,3 +355,195 @@ fn pixelated_texture_is_made_on_first_use() {
     h.drag((250.0, 20.0), (350.0, 80.0));
     assert!(has_pixelated(&h));
 }
+
+/// State of [`FakePlayer`], shared with the test.
+#[derive(Default)]
+struct FakeState {
+    playing: bool,
+    position: std::time::Duration,
+    seeks: Vec<std::time::Duration>,
+    frames: Vec<crate::video::Frame>,
+}
+
+/// A player that plays nothing: frames are queued by the test.
+struct FakePlayer(std::rc::Rc<std::cell::RefCell<FakeState>>);
+
+impl super::video::Playback for FakePlayer {
+    fn size(&self) -> (u32, u32) {
+        (400, 200)
+    }
+    fn duration(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(10)
+    }
+    fn position(&self) -> std::time::Duration {
+        self.0.borrow().position
+    }
+    fn is_playing(&self) -> bool {
+        self.0.borrow().playing
+    }
+    fn play(&mut self) {
+        self.0.borrow_mut().playing = true;
+    }
+    fn pause(&mut self) {
+        self.0.borrow_mut().playing = false;
+    }
+    fn seek(&mut self, to: std::time::Duration) {
+        let mut s = self.0.borrow_mut();
+        s.position = to;
+        s.seeks.push(to);
+    }
+    fn poll_frame(&mut self) -> Option<crate::video::Frame> {
+        self.0.borrow_mut().frames.pop()
+    }
+}
+
+/// An editor in video mode on a [`FakePlayer`]; the playback bar takes
+/// its height from the canvas, so `Harness::at` does not apply.
+fn video_harness() -> (Harness, std::rc::Rc<std::cell::RefCell<FakeState>>) {
+    let state = std::rc::Rc::new(std::cell::RefCell::new(FakeState::default()));
+    let ctx = egui::Context::default();
+    let img = RgbaImage::from_pixel(400, 200, image::Rgba([0, 0, 0, 255]));
+    let mut ed = Editor::new(&ctx, img, 1.0, Config::default());
+    ed.video = Some(super::video::VideoState::new(
+        Box::new(FakePlayer(state.clone())),
+        "clip.mp4".into(),
+    ));
+    let mut h = Harness { ctx, ed };
+    let _ = h.frame(vec![]);
+    (h, state)
+}
+
+#[test]
+fn space_toggles_playback_but_not_while_typing() {
+    let (mut h, state) = video_harness();
+    for _ in 0..200 {
+        let _ = h.frame(vec![]);
+    }
+    let delay = h.frame(vec![Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert!(state.borrow().playing);
+    assert_eq!(
+        delay,
+        std::time::Duration::ZERO,
+        "playing asks for frames at once"
+    );
+    h.key(Key::Space, Modifiers::NONE);
+    assert!(!state.borrow().playing);
+    h.ed.start_text((10.0, 10.0));
+    let _ = h.frame(vec![]);
+    h.key(Key::Space, Modifiers::NONE);
+    assert!(!state.borrow().playing, "Space is text while typing");
+}
+
+#[test]
+fn space_does_nothing_for_a_still_image() {
+    let mut h = Harness::new();
+    h.key(Key::Space, Modifiers::NONE);
+    assert!(h.ed.video.is_none() && h.ed.shapes.is_empty());
+}
+
+#[test]
+fn new_frames_become_the_image_and_refresh_pixelation() {
+    let (mut h, state) = video_harness();
+    h.ed.shapes.push(Annotation::Pixelate {
+        a: (10.0, 10.0),
+        b: (100.0, 100.0),
+        block: 8,
+    });
+    let _ = h.frame(vec![]);
+    assert!(
+        h.ed.textures
+            .as_ref()
+            .is_some_and(|t| t.pixelated.is_some())
+    );
+    state.borrow_mut().frames.push(crate::video::Frame {
+        width: 400,
+        height: 200,
+        rgba: [255, 0, 0, 255].repeat(400 * 200),
+        time: std::time::Duration::from_secs(1),
+    });
+    let _ = h.frame(vec![]);
+    assert_eq!(h.ed.image.get_pixel(5, 5).0, [255, 0, 0, 255]);
+    assert!(
+        h.ed.textures
+            .as_ref()
+            .is_some_and(|t| t.pixelated.is_some()),
+        "the pixelated copy is re-made from the new frame"
+    );
+    // A malformed frame is ignored.
+    state.borrow_mut().frames.push(crate::video::Frame {
+        width: 400,
+        height: 200,
+        rgba: vec![0; 12],
+        time: std::time::Duration::ZERO,
+    });
+    let _ = h.frame(vec![]);
+    assert_eq!(h.ed.image.get_pixel(5, 5).0, [255, 0, 0, 255]);
+}
+
+#[test]
+fn scrubbing_seeks_and_resumes_playback() {
+    let (mut h, state) = video_harness();
+    state.borrow_mut().playing = true;
+    let _ = h.frame(vec![]);
+    let track = h.ed.video.as_ref().map(|v| v.track).expect("video");
+    assert!(track.is_positive(), "{track:?}");
+    let at = |f: f32| pos2(track.min.x + track.width() * f, track.center().y);
+    let _ = h.frame(vec![Event::PointerMoved(at(0.5))]);
+    h.button(at(0.5), true, Modifiers::NONE);
+    assert!(!state.borrow().playing, "playback pauses while scrubbing");
+    let _ = h.frame(vec![Event::PointerMoved(at(0.25))]);
+    h.button(at(0.25), false, Modifiers::NONE);
+    let _ = h.frame(vec![]);
+    let seeks = state.borrow().seeks.clone();
+    let secs: Vec<f32> = seeks.iter().map(|d| d.as_secs_f32()).collect();
+    assert!(
+        (secs[0] - 5.0).abs() < 0.1 && (secs[secs.len() - 1] - 2.5).abs() < 0.1,
+        "{secs:?}"
+    );
+    assert!(state.borrow().playing, "playback resumes after the scrub");
+}
+
+#[test]
+fn video_repaints_only_while_playing_or_waiting_for_a_frame() {
+    let (mut h, state) = video_harness();
+    // Waiting for the first frame, then giving up.
+    assert_eq!(h.frame(vec![]), std::time::Duration::ZERO);
+    for _ in 0..200 {
+        let _ = h.frame(vec![]);
+    }
+    assert_eq!(h.frame(vec![]), std::time::Duration::MAX);
+    state.borrow_mut().playing = true;
+    assert_eq!(h.frame(vec![]), std::time::Duration::ZERO);
+    state.borrow_mut().playing = false;
+    // A frame arrives: nothing more to wait for.
+    state.borrow_mut().frames.push(crate::video::Frame {
+        width: 400,
+        height: 200,
+        rgba: [9, 9, 9, 255].repeat(400 * 200),
+        time: std::time::Duration::ZERO,
+    });
+    let _ = h.frame(vec![]);
+    let _ = h.frame(vec![]);
+    assert_eq!(h.frame(vec![]), std::time::Duration::MAX);
+}
+
+#[test]
+fn playback_helpers() {
+    use super::video::{format_time, fraction_of, time_at};
+    use std::time::Duration;
+    let ten = Duration::from_secs(10);
+    assert_eq!(format_time(Duration::from_millis(65_900)), "01:05");
+    assert_eq!(time_at(0.25, ten), Duration::from_millis(2_500));
+    assert_eq!(time_at(-1.0, ten), Duration::ZERO);
+    assert_eq!(time_at(7.0, ten), ten);
+    assert_eq!(time_at(f32::NAN, ten), Duration::ZERO);
+    assert_eq!(fraction_of(Duration::from_secs(5), ten), 0.5);
+    assert_eq!(fraction_of(Duration::from_secs(50), ten), 1.0);
+    assert_eq!(fraction_of(Duration::from_secs(5), Duration::ZERO), 0.0);
+}

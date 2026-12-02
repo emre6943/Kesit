@@ -232,9 +232,69 @@ pub fn editor_window_size(
     (w.round(), h.round())
 }
 
+/// The region a recording drag between the global points `a` and `b`
+/// covers, clamped to `monitor` (a recording never spans monitors) and
+/// rounded outwards to whole points. Returns `None` when what is left is
+/// smaller than [`MIN_SELECTION_POINTS`] on a side.
+pub fn record_region(a: (f32, f32), b: (f32, f32), monitor: ScreenRect) -> Option<ScreenRect> {
+    if ![a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (x0, x1) = min_max(a.0, b.0);
+    let (y0, y1) = min_max(a.1, b.1);
+    let m = monitor;
+    let x0 = x0.floor().max(m.x);
+    let y0 = y0.floor().max(m.y);
+    let x1 = x1.ceil().min(m.x + m.width);
+    let y1 = y1.ceil().min(m.y + m.height);
+    if !(x1 - x0 >= MIN_SELECTION_POINTS && y1 - y0 >= MIN_SELECTION_POINTS) {
+        return None;
+    }
+    Some(ScreenRect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MONITOR: ScreenRect = ScreenRect {
+        x: 0.0,
+        y: 0.0,
+        width: 500.0,
+        height: 300.0,
+    };
+
+    #[test]
+    fn record_region_clamps_to_its_monitor_and_rounds_out() {
+        let r = record_region((450.2, 100.7), (600.0, 400.0), MONITOR).expect("region");
+        assert_eq!(
+            r,
+            ScreenRect {
+                x: 450.0,
+                y: 100.0,
+                width: 50.0,
+                height: 200.0
+            }
+        );
+        // Reversed drags are the same region.
+        assert_eq!(
+            record_region((600.0, 400.0), (450.2, 100.7), MONITOR),
+            Some(r)
+        );
+    }
+
+    #[test]
+    fn record_region_refuses_slivers() {
+        assert_eq!(record_region((10.0, 10.0), (12.0, 200.0), MONITOR), None);
+        // Mostly on another monitor: only a sliver is left on this one.
+        assert_eq!(record_region((498.0, 10.0), (800.0, 200.0), MONITOR), None);
+        assert_eq!(record_region((f32::NAN, 0.0), (10.0, 10.0), MONITOR), None);
+    }
 
     #[test]
     fn retina_doubles() {

@@ -19,10 +19,7 @@ pub fn file_name(time: DateTime) -> String {
 /// Creation is exclusive, so an existing file (or a symlink planted under
 /// that name) is never written through.
 fn create_unique(dir: &Path, name: &str) -> Result<(PathBuf, File)> {
-    let stem = name.strip_suffix(".png").unwrap_or(name);
-    let candidates =
-        std::iter::once(name.to_owned()).chain((2..10_000).map(|n| format!("{stem} ({n}).png")));
-    for candidate in candidates {
+    for candidate in name_candidates(name) {
         let path = dir.join(candidate);
         match File::create_new(&path) {
             Ok(file) => return Ok((path, file)),
@@ -31,6 +28,27 @@ fn create_unique(dir: &Path, name: &str) -> Result<(PathBuf, File)> {
         }
     }
     bail!("no free file name for {name} in {}", dir.display())
+}
+
+/// `name`, then `stem (2).ext`, `stem (3).ext`… for a file name `stem.ext`.
+fn name_candidates(name: &str) -> impl Iterator<Item = String> + '_ {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    std::iter::once(name.to_owned()).chain((2..10_000).map(move |n| format!("{stem} ({n}){ext}")))
+}
+
+/// The first of `name`, `stem (2).ext`… in `dir` that does not exist yet
+/// (not even as a dangling symlink). For files another component writes,
+/// such as an exported video; `dir` must exist.
+pub fn free_path(dir: &Path, name: &str) -> Result<PathBuf> {
+    name_candidates(name)
+        .map(|candidate| dir.join(candidate))
+        .find(|path| {
+            matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        })
+        .with_context(|| format!("no free file name for {name} in {}", dir.display()))
 }
 
 /// Writes `img` as a PNG into `dir` (created if missing) and returns the path.
@@ -210,6 +228,22 @@ mod tests {
         let (path, _) = create_unique(&dir, "shot.png").expect("create");
         assert_eq!(path, dir.join("shot (2).png"));
         assert!(!target.exists(), "wrote through the symlink");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn free_path_skips_taken_names() {
+        let dir = temp_dir("free");
+        fs::create_dir_all(&dir).expect("dir");
+        let name = "Kesit Recording 2026-12-02 at 09.05.07.mp4";
+        let first = free_path(&dir, name).expect("first");
+        assert_eq!(first, dir.join(name));
+        fs::write(&first, b"x").expect("write");
+        let second = free_path(&dir, name).expect("second");
+        assert_eq!(
+            second,
+            dir.join("Kesit Recording 2026-12-02 at 09.05.07 (2).mp4")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

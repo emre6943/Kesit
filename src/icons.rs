@@ -12,6 +12,10 @@ pub enum Icon {
     Redo,
     Copy,
     Save,
+    /// Video playback and recording controls.
+    Play,
+    Pause,
+    Stop,
 }
 
 /// Paints `icon` centred in `rect` (designed on an 18×18 grid).
@@ -176,6 +180,29 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 ],
                 line,
             ));
+        }
+        Icon::Play => {
+            painter.add(Shape::convex_polygon(
+                vec![p(5.0, 3.0), p(15.0, 9.0), p(5.0, 15.0)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Pause => {
+            for x in [4.5, 10.5] {
+                painter.rect_filled(
+                    Rect::from_min_size(p(x, 3.5), vec2(3.0 * s, 11.0 * s)),
+                    0.8 * s,
+                    color,
+                );
+            }
+        }
+        Icon::Stop => {
+            painter.rect_filled(
+                Rect::from_min_max(p(4.0, 4.0), p(14.0, 14.0)),
+                1.8 * s,
+                color,
+            );
         }
         Icon::Save => {
             painter.add(Shape::closed_line(

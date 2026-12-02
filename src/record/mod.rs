@@ -5,9 +5,11 @@
 //!
 //! macOS only for now: the engine uses ScreenCaptureKit + AVAssetWriter.
 
+mod control;
 #[cfg(target_os = "macos")]
 pub mod engine;
-mod control;
+
+pub(crate) use control::format_elapsed;
 
 use std::path::PathBuf;
 
@@ -36,7 +38,35 @@ pub fn recordings_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// `Kesit Recording YYYY-MM-DD at HH.MM.SS.mp4`, the name of a recording
+/// and of a saved video.
+pub fn file_name(time: jiff::civil::DateTime) -> String {
+    time.strftime("Kesit Recording %Y-%m-%d at %H.%M.%S.mp4")
+        .to_string()
+}
+
 /// Records `target` until the user stops, then opens the viewer on the clip.
+/// Fails with a readable message on platforms without a recorder.
 pub fn run(target: RecordTarget, config: Config) -> Result<()> {
     control::run(target, config)
+}
+
+/// Debug builds only: shows the recording control around a region of the
+/// primary monitor with a simulated recorder, so the control can be
+/// inspected (`KESIT_DEBUG_SHOT`) without recording.
+#[cfg(debug_assertions)]
+pub fn demo_control() -> Result<()> {
+    control::demo()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn file_name_is_readable_and_sortable() {
+        let t = jiff::civil::date(2026, 12, 2).at(9, 5, 7, 0);
+        assert_eq!(
+            super::file_name(t),
+            "Kesit Recording 2026-12-02 at 09.05.07.mp4"
+        );
+    }
 }
