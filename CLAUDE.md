@@ -134,5 +134,8 @@ in README.md; mount the repo read-only and set `CARGO_TARGET_DIR=/tmp/target`).
   in the process). The viewer polls `Player::poll_frame` once per UI frame and only repaints while
   playing, exporting or waiting for a frame. Debug builds: `kesit __control-demo` shows the pill
   with a simulated recorder; `KESIT_DEBUG_DEMO=video` with `kesit edit` shows the viewer.
+  Recordings and exports must carry BT.709 colour tags (and the stream captures in sRGB):
+  untagged H.264 plays back visibly shifted. `AVPlayer` needs the main thread with its run loop
+  running, so `tests/video_player.rs` is a `harness = false` test.
 - **Wayland:** no global hotkeys and no global cursor position (the primary monitor is captured);
   bind a desktop shortcut to `kesit capture`.
