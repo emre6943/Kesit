@@ -57,3 +57,8 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Runs on the real main thread (AVPlayer needs its run loop), so no libtest.
+[[test]]
+name = "video_player"
+harness = false
