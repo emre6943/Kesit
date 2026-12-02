@@ -71,7 +71,12 @@ fn records_a_region_with_a_pause() {
         let track = tracks.firstObject().expect("a video track");
         (duration, track.naturalSize())
     };
-    let _ = std::fs::remove_dir_all(&dir);
+    // `KESIT_REC_TEST_KEEP=1` keeps the clip for inspection (e.g. ffprobe).
+    if std::env::var_os("KESIT_REC_TEST_KEEP").is_some() {
+        eprintln!("kept {}", path.display());
+    } else {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     eprintln!(
         "recorded {duration:.3} s, {}×{}, elapsed {elapsed:?}",
         size.width, size.height

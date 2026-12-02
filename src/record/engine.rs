@@ -25,10 +25,13 @@ use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{
     AVAssetWriter, AVAssetWriterInput, AVAssetWriterStatus, AVFileTypeMPEG4, AVMediaTypeVideo,
     AVVideoAverageBitRateKey, AVVideoCodecKey, AVVideoCodecTypeH264,
+    AVVideoColorPrimaries_ITU_R_709_2, AVVideoColorPrimariesKey, AVVideoColorPropertiesKey,
     AVVideoCompressionPropertiesKey, AVVideoExpectedSourceFrameRateKey, AVVideoHeightKey,
-    AVVideoMaxKeyFrameIntervalKey, AVVideoWidthKey,
+    AVVideoMaxKeyFrameIntervalKey, AVVideoTransferFunction_ITU_R_709_2, AVVideoTransferFunctionKey,
+    AVVideoWidthKey, AVVideoYCbCrMatrix_ITU_R_709_2, AVVideoYCbCrMatrixKey,
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::kCGColorSpaceSRGB;
 use objc2_core_media::{CMClock, CMSampleBuffer, CMSampleTimingInfo, CMTime, CMTimeFlags};
 use objc2_core_video::kCVPixelFormatType_32BGRA;
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString, NSURL};
@@ -567,6 +570,9 @@ fn stream_config(g: &StreamGeometry) -> Retained<SCStreamConfiguration> {
             epoch: 0,
         });
         config.setQueueDepth(6);
+        // BGRA tagged sRGB (BT.709 primaries), matching the BT.709 tags the
+        // writer puts on the H.264 stream.
+        config.setColorSpaceName(kCGColorSpaceSRGB);
         config
     }
 }
@@ -613,8 +619,27 @@ fn make_writer(
     let width = num(g.width);
     let height = num(g.height);
     let codec = av_const(unsafe { AVVideoCodecTypeH264 }, "AVVideoCodecTypeH264")?;
+    // Tag the stream as BT.709: untagged files decode with the wrong
+    // range/matrix in some players (~15 levels off).
+    let bt709 = |v: Option<&'static NSString>| av_const(v, "BT.709 colour constant");
+    let color: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(
+        &[
+            bt709(unsafe { AVVideoColorPrimariesKey })?,
+            bt709(unsafe { AVVideoTransferFunctionKey })?,
+            bt709(unsafe { AVVideoYCbCrMatrixKey })?,
+        ],
+        &[
+            bt709(unsafe { AVVideoColorPrimaries_ITU_R_709_2 })?.as_ref(),
+            bt709(unsafe { AVVideoTransferFunction_ITU_R_709_2 })?.as_ref(),
+            bt709(unsafe { AVVideoYCbCrMatrix_ITU_R_709_2 })?.as_ref(),
+        ],
+    );
     let settings: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(
         &[
+            av_const(
+                unsafe { AVVideoColorPropertiesKey },
+                "AVVideoColorPropertiesKey",
+            )?,
             av_const(unsafe { AVVideoCodecKey }, "AVVideoCodecKey")?,
             av_const(unsafe { AVVideoWidthKey }, "AVVideoWidthKey")?,
             av_const(unsafe { AVVideoHeightKey }, "AVVideoHeightKey")?,
@@ -624,6 +649,7 @@ fn make_writer(
             )?,
         ],
         &[
+            color.as_ref(),
             codec.as_ref(),
             width.as_ref(),
             height.as_ref(),
