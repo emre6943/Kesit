@@ -1,6 +1,7 @@
 //! `kesit capture`: freeze every monitor, let the user drag a selection on
 //! full-screen overlays (one window per monitor; a drag may cross them), then
-//! open the editor on the stitched crop.
+//! open the editor on the stitched crop. A right-drag records the region
+//! instead (see `crate::record`).
 
 use anyhow::{Context, Result, anyhow};
 use egui::{Color32, FontId, Pos2, Rect, Stroke, StrokeKind, TextureHandle, pos2, vec2};
@@ -14,6 +15,7 @@ use crate::geometry::{self, MonitorArea, Stitch};
 use crate::gui;
 use crate::lock;
 use crate::platform::{self, ScreenRect};
+use crate::record::{self, RecordTarget};
 
 /// A frozen screenshot of one monitor.
 pub struct MonitorShot {
@@ -57,6 +59,15 @@ pub struct Selection {
     pub monitor: usize,
 }
 
+/// How the overlays were left (other than cancelled).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// A left-drag or click: annotate a screenshot of the selection.
+    Shot(Selection),
+    /// A right-drag or right click: record that region.
+    Record(RecordTarget),
+}
+
 pub fn run() -> Result<()> {
     let Some(overlay_lock) = lock::try_lock(&lock::overlay_lock_path()?)? else {
         eprintln!("kesit: a selection is already on screen");
@@ -64,15 +75,22 @@ pub fn run() -> Result<()> {
     };
     let config = Config::load();
     let shot = grab().context("capturing the screen")?;
-    let selection = select(&shot)?;
+    let outcome = select(&shot)?;
     drop(overlay_lock);
-    let Some(selection) = selection else {
-        return Ok(());
-    };
-    let image = compose(&shot, &selection.stitch);
-    let screen = shot.monitors[selection.monitor].screen;
-    drop(shot);
-    editor::run(image, selection.stitch.scale, screen, config)
+    match outcome {
+        None => Ok(()),
+        Some(Outcome::Shot(selection)) => {
+            let image = compose(&shot, &selection.stitch);
+            let screen = shot.monitors[selection.monitor].screen;
+            drop(shot);
+            editor::run(image, selection.stitch.scale, screen, config)
+        }
+        Some(Outcome::Record(target)) => {
+            // The frozen screenshots are not needed while recording.
+            drop(shot);
+            record::run(target, config)
+        }
+    }
 }
 
 /// Builds the selected image: each monitor's piece, scaled to the output
@@ -112,8 +130,22 @@ pub fn edit_file(path: &Path) -> Result<()> {
     if image.width() == 0 || image.height() == 0 {
         return Err(anyhow!("{} is empty", path.display()));
     }
-    let (screen, scale) = monitor_geometry(&pick_monitor()?)?;
+    let (screen, scale) = cursor_monitor()?;
     editor::run(image, scale, screen, config)
+}
+
+/// `kesit view <video>`: opens the viewer (the editor in video mode) on a
+/// recording, centred on the monitor under the cursor.
+pub fn view_file(path: &Path) -> Result<()> {
+    let config = Config::load();
+    let (screen, scale) = cursor_monitor()?;
+    editor::run_video(path, scale, screen, config)
+}
+
+/// The monitor under the cursor (else the primary one) in global logical
+/// points, and its pixels per point.
+pub fn cursor_monitor() -> Result<(ScreenRect, f32)> {
+    monitor_geometry(&pick_monitor()?)
 }
 
 /// Largest side `kesit edit` accepts; an 8K screenshot is 7680 wide.
@@ -236,9 +268,9 @@ fn overlay_viewport(i: usize, s: ScreenRect) -> egui::ViewportBuilder {
         .with_inner_size(vec2(s.width, s.height))
 }
 
-/// Shows the overlays and returns the selection, or `None` if cancelled.
-fn select(shot: &Shot) -> Result<Option<Selection>> {
-    let mut result: Option<Selection> = None;
+/// Shows the overlays and returns what was chosen, or `None` if cancelled.
+fn select(shot: &Shot) -> Result<Option<Outcome>> {
+    let mut result: Option<Outcome> = None;
     let viewport = overlay_viewport(0, shot.monitors[0].screen);
     {
         let result = &mut result;
@@ -257,6 +289,19 @@ struct Drag {
     owner: usize,
     start: Pos2,
     current: Pos2,
+    /// A right-drag: records instead of taking a screenshot, and stays on
+    /// the monitor where it started.
+    record: bool,
+}
+
+impl Drag {
+    fn button(&self) -> egui::PointerButton {
+        if self.record {
+            egui::PointerButton::Secondary
+        } else {
+            egui::PointerButton::Primary
+        }
+    }
 }
 
 struct Overlay<'a> {
@@ -271,13 +316,13 @@ struct Overlay<'a> {
     dragged: bool,
     /// Set when the overlays are closing, so no other window acts after.
     closing: bool,
-    result: &'a mut Option<Selection>,
+    result: &'a mut Option<Outcome>,
     /// Frames shown so far, counted only during native window setup.
     setup_frames: u32,
 }
 
 impl<'a> Overlay<'a> {
-    fn new(shot: &'a Shot, result: &'a mut Option<Selection>) -> Self {
+    fn new(shot: &'a Shot, result: &'a mut Option<Outcome>) -> Self {
         Self {
             shot,
             areas: shot.areas(),
@@ -297,8 +342,31 @@ impl<'a> Overlay<'a> {
     }
 
     fn finish(&mut self, ctx: &egui::Context, stitch: Stitch, monitor: usize) {
-        *self.result = Some(Selection { stitch, monitor });
+        *self.result = Some(Outcome::Shot(Selection { stitch, monitor }));
         self.close(ctx);
+    }
+
+    /// What a recording drag from `start` to `end` records: the region on
+    /// the monitor where it started, or that whole monitor for a click.
+    fn record_target(&self, start: Pos2, end: Pos2, fallback: usize) -> Option<RecordTarget> {
+        let m = self.shot.monitor_at(start).unwrap_or(fallback);
+        let monitor = self.shot.monitors.get(m)?;
+        let screen = monitor.screen;
+        let rect = if start.distance(end) <= geometry::MIN_SELECTION_POINTS {
+            screen
+        } else {
+            geometry::record_region((start.x, start.y), (end.x, end.y), screen)?
+        };
+        let scale = if screen.width > 0.0 {
+            monitor.image.width() as f32 / screen.width
+        } else {
+            1.0
+        };
+        Some(RecordTarget {
+            rect,
+            monitor: screen,
+            scale,
+        })
     }
 
     fn stitch(&self, a: Pos2, b: Pos2) -> Option<Stitch> {
@@ -405,12 +473,15 @@ impl Overlay<'_> {
             Color32::WHITE,
         );
 
-        let (pressed, down, released, secondary, pos) = ctx.input(|i| {
+        let button = self
+            .drag
+            .map_or(egui::PointerButton::Primary, |d| d.button());
+        let (primary, secondary, down, released, pos) = ctx.input(|i| {
             (
                 i.pointer.primary_pressed(),
-                i.pointer.primary_down(),
-                i.pointer.primary_released(),
                 i.pointer.secondary_pressed(),
+                i.pointer.button_down(button),
+                i.pointer.button_released(button),
                 i.pointer.latest_pos(),
             )
         });
@@ -418,14 +489,20 @@ impl Overlay<'_> {
         if pos.is_some_and(|p| view.contains(p)) {
             self.hover = Some(i);
         }
-        if secondary {
+        // Pressing the other button during a drag cancels it.
+        let cancel = self
+            .drag
+            .is_some_and(|d| if d.record { primary } else { secondary });
+        if cancel {
             self.drag = None;
-        }
-        if pressed && let Some(g) = global {
+        } else if (primary || secondary)
+            && let Some(g) = global
+        {
             self.drag = Some(Drag {
                 owner: i,
                 start: g,
                 current: g,
+                record: secondary && !primary,
             });
         } else if down
             && let Some(drag) = &mut self.drag
@@ -441,50 +518,101 @@ impl Overlay<'_> {
         {
             self.drag = None;
             let end = global.unwrap_or(drag.current);
-            // A click without a drag takes the whole monitor it landed on.
-            if drag.start.distance(end) <= geometry::MIN_SELECTION_POINTS {
-                let m = self.shot.monitor_at(drag.start).unwrap_or(i);
-                if let Some(stitch) = self.whole_monitor(m) {
-                    self.finish(&ctx, stitch, m);
+            if drag.record {
+                if let Some(target) = self.record_target(drag.start, end, i) {
+                    *self.result = Some(Outcome::Record(target));
+                    self.close(&ctx);
+                    return;
+                }
+            } else {
+                self.finish_shot(&ctx, drag, end, i);
+                if self.closing {
                     return;
                 }
             }
-            if let Some(stitch) = self.stitch(drag.start, end) {
-                let m = self.shot.monitor_at(end).unwrap_or(i);
-                self.finish(&ctx, stitch, m);
-                return;
-            }
         }
 
-        if let Some(drag) = self.drag {
-            let sel = Rect::from_two_pos(drag.start, drag.current).translate(-to_global);
-            let shown = sel.intersect(view);
-            if shown.is_positive() {
-                dim_outside(painter, view, shown);
-                painter.rect_stroke(
-                    shown,
-                    0.0,
-                    Stroke::new(1.0, Color32::WHITE),
-                    StrokeKind::Outside,
-                );
-                // The size goes on the monitor the pointer is on.
-                let label_here = self.shot.monitor_at(drag.current).unwrap_or(drag.owner) == i;
-                if label_here && let Some(stitch) = self.stitch(drag.start, drag.current) {
-                    size_label(painter, view, shown, &stitch);
-                }
-            } else {
-                painter.rect_filled(view, 0.0, DIM);
-            }
-        } else if let Some(p) = pos {
+        self.paint_drag(painter, view, to_global, i);
+        if self.drag.is_none()
+            && let Some(p) = pos
+        {
             crosshair(painter, view, p);
         }
         if !self.dragged {
             hint(painter, view);
         }
     }
+
+    /// Ends a screenshot drag released at `end` on monitor `i`'s window.
+    fn finish_shot(&mut self, ctx: &egui::Context, drag: Drag, end: Pos2, i: usize) {
+        // A click without a drag takes the whole monitor it landed on.
+        if drag.start.distance(end) <= geometry::MIN_SELECTION_POINTS {
+            let m = self.shot.monitor_at(drag.start).unwrap_or(i);
+            if let Some(stitch) = self.whole_monitor(m) {
+                self.finish(ctx, stitch, m);
+                return;
+            }
+        }
+        if let Some(stitch) = self.stitch(drag.start, end) {
+            let m = self.shot.monitor_at(end).unwrap_or(i);
+            self.finish(ctx, stitch, m);
+        }
+    }
+
+    /// The selection being dragged, as seen on monitor `i`'s window: the
+    /// rest dimmed, a white outline for a screenshot, a red one and a
+    /// "REC" label for a recording (which is clamped to its monitor).
+    fn paint_drag(&self, painter: &egui::Painter, view: Rect, to_global: egui::Vec2, i: usize) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        let (sel, label) = if drag.record {
+            match self.record_target(drag.start, drag.current, drag.owner) {
+                Some(t) if drag.start.distance(drag.current) > geometry::MIN_SELECTION_POINTS => {
+                    let r = t.rect;
+                    let rect = Rect::from_min_size(pos2(r.x, r.y), vec2(r.width, r.height));
+                    let px = |v: f32| (v * t.scale).round() as u32;
+                    let label = format!("● REC  {} × {}", px(r.width), px(r.height));
+                    (rect, Some(label))
+                }
+                _ => (Rect::NOTHING, None),
+            }
+        } else {
+            let label = self
+                .stitch(drag.start, drag.current)
+                .map(|st| format!("{} × {}", st.width, st.height));
+            (Rect::from_two_pos(drag.start, drag.current), label)
+        };
+        let shown = sel.translate(-to_global).intersect(view);
+        if !shown.is_positive() {
+            painter.rect_filled(view, 0.0, DIM);
+            return;
+        }
+        dim_outside(painter, view, shown);
+        let outline = if drag.record {
+            Stroke::new(2.0, REC_RED)
+        } else {
+            Stroke::new(1.0, Color32::WHITE)
+        };
+        painter.rect_stroke(shown, 0.0, outline, StrokeKind::Outside);
+        // The label goes on the monitor the pointer is on (for a recording,
+        // the one it is clamped to).
+        let label_monitor = if drag.record {
+            self.shot.monitor_at(drag.start)
+        } else {
+            self.shot.monitor_at(drag.current)
+        };
+        if label_monitor.unwrap_or(drag.owner) == i
+            && let Some(text) = label
+        {
+            size_label(painter, view, shown, text);
+        }
+    }
 }
 
 const DIM: Color32 = Color32::from_black_alpha(110);
+/// Outline of a region about to be recorded.
+const REC_RED: Color32 = Color32::from_rgb(0xFF, 0x3B, 0x30);
 
 fn dim_outside(painter: &egui::Painter, view: Rect, sel: Rect) {
     let rects = [
@@ -508,7 +636,7 @@ fn crosshair(painter: &egui::Painter, view: Rect, p: Pos2) {
 
 /// The usage hint at the top centre, until the first drag.
 fn hint(painter: &egui::Painter, view: Rect) {
-    let text = "Drag to select  ·  Click or Enter for full screen  ·  Esc to cancel";
+    let text = "Drag to select  ·  Right-drag to record  ·  Click or Enter for full screen  ·  Esc to cancel";
     let galley = painter.layout_no_wrap(text.into(), FontId::proportional(14.0), Color32::WHITE);
     let pad = vec2(14.0, 8.0);
     let size = galley.size() + pad * 2.0;
@@ -521,10 +649,9 @@ fn hint(painter: &egui::Painter, view: Rect) {
     painter.galley(min + pad, galley, Color32::WHITE);
 }
 
-/// `W × H` in output pixels, below the selection (or inside it at the bottom
-/// edge of the screen).
-fn size_label(painter: &egui::Painter, view: Rect, sel: Rect, stitch: &Stitch) {
-    let text = format!("{} × {}", stitch.width, stitch.height);
+/// `text` (the size in output pixels) below the selection, or inside it at
+/// the bottom edge of the screen.
+fn size_label(painter: &egui::Painter, view: Rect, sel: Rect, text: String) {
     let galley = painter.layout_no_wrap(text, FontId::proportional(13.0), Color32::WHITE);
     let pad = vec2(6.0, 3.0);
     let size = galley.size() + pad * 2.0;
@@ -603,6 +730,31 @@ mod tests {
         }
     }
 
+    /// The screenshot selection the overlays ended with.
+    fn selection(result: Option<Outcome>) -> Selection {
+        match result {
+            Some(Outcome::Shot(sel)) => sel,
+            other => panic!("expected a screenshot selection, got {other:?}"),
+        }
+    }
+
+    /// The recording target the overlays ended with.
+    fn recording(result: Option<Outcome>) -> RecordTarget {
+        match result {
+            Some(Outcome::Record(target)) => target,
+            other => panic!("expected a recording, got {other:?}"),
+        }
+    }
+
+    fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
     fn only_crop(sel: &Selection) -> (usize, CropRect) {
         assert_eq!(sel.stitch.pieces.len(), 1, "{sel:?}");
         (sel.stitch.pieces[0].monitor, sel.stitch.pieces[0].crop)
@@ -633,7 +785,7 @@ mod tests {
             0,
             vec![vec![], vec![enter]],
         );
-        let sel = result.expect("selection");
+        let sel = selection(result);
         assert_eq!(sel.monitor, 1);
         assert_eq!(
             only_crop(&sel),
@@ -666,7 +818,7 @@ mod tests {
                 vec![press(p, false)],
             ],
         );
-        let sel = result.expect("selection");
+        let sel = selection(result);
         assert_eq!(sel.monitor, 0);
         assert_eq!(only_crop(&sel).1.width, 1000);
     }
@@ -689,7 +841,7 @@ mod tests {
                 vec![press(p, false)],
             ],
         );
-        let sel = result.expect("selection");
+        let sel = selection(result);
         assert_eq!(only_crop(&sel).1.width, 1000);
         assert_eq!(sel.stitch.scale, 2.0);
     }
@@ -713,7 +865,7 @@ mod tests {
         );
         assert!(o.dragged);
         let _ = run_frames(&mut o, &ctx, 0, vec![vec![press(b, false)]]);
-        let sel = result.expect("selection");
+        let sel = selection(result);
         assert_eq!(sel.monitor, 0);
         assert_eq!(
             only_crop(&sel),
@@ -747,7 +899,7 @@ mod tests {
                 vec![press(b, false)],
             ],
         );
-        let sel = result.expect("selection");
+        let sel = selection(result);
         assert_eq!(sel.monitor, 1);
         assert_eq!(
             only_crop(&sel),
@@ -783,7 +935,7 @@ mod tests {
                 vec![press(b, false)],
             ],
         );
-        let sel = result.expect("selection");
+        let sel = selection(result);
         assert_eq!(sel.monitor, 1);
         let st = &sel.stitch;
         assert_eq!((st.width, st.height, st.scale), (300, 200, 2.0));
@@ -824,6 +976,91 @@ mod tests {
         let image = compose(&shot, &st);
         assert_eq!(image.get_pixel(50, 50).0, [255, 0, 0, 255]);
         assert_eq!(image.get_pixel(250, 150).0, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn right_drag_records_the_region_clamped_to_its_monitor() {
+        let shot = shot();
+        let mut result = None;
+        let mut o = Overlay::new(&shot, &mut result);
+        let ctx = egui::Context::default();
+        // Pressed on the Retina monitor, released 100 points into the next.
+        let (a, b) = (pos2(400.0, 100.0), pos2(600.0, 250.0));
+        let _ = run_frames(
+            &mut o,
+            &ctx,
+            0,
+            vec![
+                vec![Event::PointerMoved(a)],
+                vec![button(a, PointerButton::Secondary, true)],
+                vec![Event::PointerMoved(b)],
+            ],
+        );
+        assert!(o.dragged);
+        let _ = run_frames(
+            &mut o,
+            &ctx,
+            0,
+            vec![vec![button(b, PointerButton::Secondary, false)]],
+        );
+        let target = recording(result);
+        assert_eq!(
+            target.rect,
+            ScreenRect {
+                x: 400.0,
+                y: 100.0,
+                width: 100.0,
+                height: 150.0
+            }
+        );
+        assert_eq!(target.monitor, shot.monitors[0].screen);
+        assert_eq!(target.scale, 2.0);
+    }
+
+    #[test]
+    fn right_click_records_the_whole_monitor() {
+        let shot = shot();
+        let mut result = None;
+        let mut o = Overlay::new(&shot, &mut result);
+        let p = pos2(100.0, 100.0);
+        let _ = run_frames(
+            &mut o,
+            &egui::Context::default(),
+            1,
+            vec![
+                vec![Event::PointerMoved(p)],
+                vec![button(p, PointerButton::Secondary, true)],
+                vec![button(p, PointerButton::Secondary, false)],
+            ],
+        );
+        let target = recording(result);
+        assert_eq!(target.rect, shot.monitors[1].screen);
+        assert_eq!(target.monitor, shot.monitors[1].screen);
+        assert_eq!(target.scale, 1.0);
+    }
+
+    #[test]
+    fn right_press_during_a_drag_cancels_it() {
+        let shot = shot();
+        let mut result = None;
+        let mut o = Overlay::new(&shot, &mut result);
+        let (a, b) = (pos2(10.0, 20.0), pos2(110.0, 70.0));
+        let _ = run_frames(
+            &mut o,
+            &egui::Context::default(),
+            0,
+            vec![
+                vec![Event::PointerMoved(a)],
+                vec![press(a, true)],
+                vec![Event::PointerMoved(b)],
+                vec![button(b, PointerButton::Secondary, true)],
+                vec![press(b, false)],
+                vec![button(b, PointerButton::Secondary, false)],
+            ],
+        );
+        assert!(o.drag.is_none() && !o.closing);
+        drop(o);
+        assert!(result.is_none());
     }
 
     #[test]

@@ -10,6 +10,13 @@ All notable changes to this project are documented in this file. The format is b
 
 - Fill tool (`F`): click inside a rectangle, ellipse or pen loop to fill it with the current
   colour; click again with the same colour to remove the fill.
+- Screen recording (macOS): right-drag on the capture overlay records that region of one
+  monitor (a right click records the whole monitor) to MP4, without audio. A small control shows
+  the elapsed time with pause/resume and stop; it and the dashed frame around the region are not
+  in the video. Stop opens the viewer: the editor with a playback bar (Space plays and pauses,
+  drag to seek), where annotations are drawn over the whole clip and burned into every frame on
+  Copy (the file goes on the clipboard) or Save (`Kesit Recording … .mp4`).
+- `kesit view <video>` opens the viewer on an existing recording.
 
 ### Changed
 
