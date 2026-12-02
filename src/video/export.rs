@@ -44,53 +44,91 @@ pub fn export_annotated(
     ensure!(!dst.exists(), "{} already exists", dst.display());
     let temp = TempFile::next_to(dst)?;
     if annotations.is_empty() {
-        std::fs::copy(src, &temp.0)
-            .with_context(|| format!("copying {} to {}", src.display(), temp.0.display()))?;
+        std::fs::copy(src, &temp.path)
+            .with_context(|| format!("copying {} to {}", src.display(), temp.path.display()))?;
     } else {
-        transcode(src, &temp.0, annotations, progress)?;
+        transcode(src, &temp.path, annotations, progress)?;
     }
     temp.persist(dst)?;
     progress.store(1000, Ordering::Relaxed);
     Ok(())
 }
 
-/// A file deleted on drop unless persisted.
-struct TempFile(PathBuf);
+/// A file in a private, freshly created directory next to the destination
+/// (mode 0700, unique name, `create_dir` fails rather than reusing one), so
+/// no other user can plant a link at the path the writer opens. The
+/// directory is removed on drop unless the file was persisted.
+struct TempFile {
+    dir: PathBuf,
+    /// The file inside `dir`; it does not exist until written.
+    path: PathBuf,
+}
 
 impl TempFile {
     fn next_to(dst: &Path) -> Result<TempFile> {
-        let dir = dst
+        use std::os::unix::fs::DirBuilderExt as _;
+        use std::sync::atomic::AtomicU64;
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+        let parent = dst
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let name = dst
             .file_name()
-            .context("the destination has no file name")?
-            .to_string_lossy();
-        let path = dir.join(format!(".{name}.kesit-{}.tmp.mp4", std::process::id()));
-        // A leftover from a crashed export of the same name.
-        let _ = std::fs::remove_file(&path);
-        Ok(TempFile(path))
+            .context("the destination has no file name")?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        for _ in 0..16 {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = parent.join(format!(
+                ".kesit-export-{}-{nanos:x}-{n}",
+                std::process::id()
+            ));
+            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => {
+                    let path = dir.join(name);
+                    return Ok(TempFile { dir, path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(e).with_context(|| {
+                        format!("creating a temporary folder in {}", parent.display())
+                    });
+                }
+            }
+        }
+        bail!("cannot create a temporary folder in {}", parent.display())
     }
 
     /// Moves the file to `dst` without replacing anything there.
     fn persist(self, dst: &Path) -> Result<()> {
-        match std::fs::hard_link(&self.0, dst) {
+        match std::fs::hard_link(&self.path, dst) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 bail!("{} already exists", dst.display())
             }
-            // File systems without hard links (exFAT, some network shares).
-            Err(_) if !dst.exists() => std::fs::rename(&self.0, dst)
-                .with_context(|| format!("moving the export to {}", dst.display())),
-            Err(e) => Err(e).with_context(|| format!("moving the export to {}", dst.display())),
+            // File systems without hard links (exFAT, some network shares):
+            // copy into a destination created exclusively (O_EXCL).
+            Err(_) => {
+                let mut out = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(dst)
+                    .with_context(|| format!("creating {}", dst.display()))?;
+                let mut input = std::fs::File::open(&self.path)?;
+                std::io::copy(&mut input, &mut out)
+                    .with_context(|| format!("writing {}", dst.display()))?;
+                Ok(())
+            }
         }
     }
 }
 
 impl Drop for TempFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -660,7 +698,7 @@ mod tests {
         let leftovers = std::fs::read_dir(&dir)
             .map(|d| {
                 d.filter_map(|e| e.ok())
-                    .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+                    .filter(|e| e.file_name().to_string_lossy().contains("kesit-export"))
                     .count()
             })
             .unwrap_or(0);
