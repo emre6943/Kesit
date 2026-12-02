@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 ### Added
 
 - Fill tool (`F`): click inside a rectangle, ellipse or pen loop to fill it with the current
@@ -46,6 +48,7 @@ All notable changes to this project are documented in this file. The format is b
 - Release packages: a signed universal `Kesit.app` (zip and dmg), a Linux tarball, `SHA256SUMS`,
   a Homebrew cask and an install script.
 
-[Unreleased]: https://github.com/emre6943/Kesit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/emre6943/Kesit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/emre6943/Kesit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/emre6943/Kesit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/emre6943/Kesit/releases/tag/v0.1.0

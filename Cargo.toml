@@ -1,6 +1,6 @@
 [package]
 name = "kesit"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A lightweight screenshot and annotation tool for macOS and Linux"
