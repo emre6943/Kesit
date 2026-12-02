@@ -172,8 +172,10 @@ impl<'a> Painter<'a> {
 fn composite(frame: &mut RgbaImage, overlay: &RgbaImage) {
     for (d, s) in frame
         .as_mut()
-        .chunks_exact_mut(4)
-        .zip(overlay.as_raw().chunks_exact(4))
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(overlay.as_raw().as_chunks::<4>().0)
     {
         let a = u32::from(s[3]);
         match a {

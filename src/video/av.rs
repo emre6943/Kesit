@@ -155,8 +155,13 @@ pub fn bgra_to_rgba(src: &[u8], stride: usize, width: usize, height: usize) -> V
         let Some(src) = src.get(start..start + width * 4) else {
             break;
         };
-        for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-            d.copy_from_slice(&[s[2], s[1], s[0], 255]);
+        for (d, s) in dst
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src.as_chunks::<4>().0)
+        {
+            *d = [s[2], s[1], s[0], 255];
         }
     }
     out
@@ -169,8 +174,13 @@ pub fn rgba_to_bgra(src: &[u8], width: usize, dst: &mut [u8], stride: usize) {
         let Some(dst) = dst.get_mut(start..start + width * 4) else {
             break;
         };
-        for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-            d.copy_from_slice(&[s[2], s[1], s[0], 255]);
+        for (d, s) in dst
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src.as_chunks::<4>().0)
+        {
+            *d = [s[2], s[1], s[0], 255];
         }
     }
 }
