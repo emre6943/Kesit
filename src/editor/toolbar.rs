@@ -18,7 +18,7 @@ const SEPARATOR_SPACE: f32 = 10.0;
 pub(super) const MARGIN: i8 = 12;
 /// Narrowest window that shows the whole toolbar, with some air; checked
 /// against the measured width at runtime (see `show`).
-pub(super) const MIN_WIDTH: f32 = 930.0;
+pub(super) const MIN_WIDTH: f32 = 965.0;
 
 pub(super) fn show(ed: &mut Editor, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();

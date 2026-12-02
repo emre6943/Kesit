@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Fill tool (`F`): click inside a rectangle, ellipse or pen loop to fill it with the current
+  colour; click again with the same colour to remove the fill.
+
+### Changed
+
+- A single click in the capture overlay, without dragging, takes the whole monitor it lands on
+  (a double-click was needed before).
+
 ## [0.2.0] - 2026-11-30
 
 - Capture freezes every monitor, not only the one under the cursor: select on any of them, or

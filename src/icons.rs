@@ -119,6 +119,23 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 }
             }
         }
+        Icon::Tool(Tool::Fill) => {
+            // A tipped paint bucket, half full, with a drop falling off its lip.
+            let body = vec![p(2.0, 9.0), p(8.0, 3.0), p(14.0, 9.0), p(8.0, 15.0)];
+            painter.add(Shape::convex_polygon(
+                vec![body[0], body[2], body[3]],
+                color,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::closed_line(body, line));
+            painter.line_segment([p(5.0, 6.0), p(4.0, 1.5)], line);
+            painter.add(Shape::convex_polygon(
+                vec![p(15.5, 10.0), p(17.0, 13.2), p(14.0, 13.2)],
+                color,
+                Stroke::NONE,
+            ));
+            painter.circle_filled(p(15.5, 13.6), 1.5 * s, color);
+        }
         Icon::Undo | Icon::Redo => {
             let flip = icon == Icon::Redo;
             let fx = |x: f32| if flip { 18.0 - x } else { x };

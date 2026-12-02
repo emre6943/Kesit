@@ -109,7 +109,7 @@ Start Kesit once (open the app, or run `kesit`). It stays in the menu bar or sys
 **Capture**, **Settings…** and **Quit Kesit**.
 
 Press the hotkey (`Cmd+Shift+S` on macOS, `Ctrl+Shift+S` on Linux) and drag over the area you
-want. Enter or a double-click takes the whole screen, Esc cancels. The editor opens on the
+want. A click without dragging, or Enter, takes the whole screen, Esc cancels. The editor opens on the
 selection; any number of editors can be open at once.
 
 | Command | What it does |
@@ -124,7 +124,7 @@ selection; any number of editors can be open at once.
 | Key | Action |
 |---|---|
 | `V` | Select: click an annotation to select it, drag to move, drag a handle to resize |
-| `A` `R` `O` `P` `H` `T` `B` | Arrow, Rectangle, Ellipse, Pen, Highlighter, Text, Pixelate |
+| `A` `R` `O` `P` `H` `T` `B` `F` | Arrow, Rectangle, Ellipse, Pen, Highlighter, Text, Pixelate, Fill |
 | `1` `2` `3` | Thin, medium, thick stroke |
 | Shift while dragging | Square or circle; a straight line for the pen and highlighter |
 | Delete / Backspace | Delete the selected annotation |
@@ -140,6 +140,11 @@ selected changes that annotation.
 
 Text: click and type. Enter or a click elsewhere commits, Shift+Enter starts a new line, Esc
 cancels. Double-click a text annotation to edit it again; drag its corner handles to resize it.
+
+Fill: click inside a rectangle, ellipse or pen stroke to paint its inside with the current
+colour, under the outline. A pen stroke counts as closed from its last point back to its first,
+and a click inside nested shapes fills the innermost one. Clicking again with the same colour
+removes the fill. A filled shape can be grabbed by its inside with any tool.
 
 Pixelate replaces the area with blocks averaged over the original pixels, in the preview and in
 the exported image alike, so the hidden detail cannot be recovered from the PNG.

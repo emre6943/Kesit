@@ -98,7 +98,7 @@ struct Toast {
 pub(crate) struct Editor {
     image: RgbaImage,
     textures: Option<Textures>,
-    highlight_tiles: canvas::HighlightTiles,
+    tiles: canvas::Tiles,
     pixel_block: u32,
     /// Physical pixels per logical point at capture time.
     image_scale: f32,
@@ -153,6 +153,7 @@ fn tool_key(tool: Tool) -> Key {
         Tool::Highlighter => Key::H,
         Tool::Text => Key::T,
         Tool::Pixelate => Key::B,
+        Tool::Fill => Key::F,
     }
 }
 
@@ -179,7 +180,7 @@ impl Editor {
         Self {
             image,
             textures: None,
-            highlight_tiles: canvas::HighlightTiles::default(),
+            tiles: canvas::Tiles::default(),
             pixel_block,
             image_scale,
             screen: None,
@@ -334,6 +335,26 @@ impl Editor {
             }
             _ if keep => shapes.push(shape),
             _ => {}
+        });
+    }
+
+    /// The Fill tool: paints the innermost rectangle, ellipse or pen loop
+    /// around `p` with the current colour. Clicking a shape already filled
+    /// with that colour removes the fill again.
+    fn fill_at(&mut self, p: Pt) {
+        let Some(index) = shapes::fill_target(&self.shapes, p) else {
+            return;
+        };
+        let rgb = self.color;
+        self.change(|shapes| {
+            if let Some(
+                Annotation::Rect { fill, .. }
+                | Annotation::Ellipse { fill, .. }
+                | Annotation::Pen { fill, .. },
+            ) = shapes.get_mut(index)
+            {
+                *fill = if *fill == Some(rgb) { None } else { Some(rgb) };
+            }
         });
     }
 
@@ -549,7 +570,7 @@ impl Editor {
             .show(ui, |ui| canvas::show(self, ui));
     }
 
-    /// Debug builds only: `KESIT_DEBUG_DEMO=select|text` fills the editor
+    /// Debug builds only: `KESIT_DEBUG_DEMO=select|text|fill` fills the editor
     /// with sample annotations, to inspect the UI with `KESIT_DEBUG_SHOT`.
     #[cfg(debug_assertions)]
     fn debug_demo(&mut self) {
@@ -580,6 +601,7 @@ impl Editor {
                 b: (w * 0.92, h * 0.4),
                 color: [0x00, 0x7A, 0xFF],
                 width: s,
+                fill: None,
             },
             Annotation::Text {
                 pos: (w * 0.08, h * 0.78),
@@ -592,6 +614,26 @@ impl Editor {
             "select" => {
                 self.tool = Tool::Select;
                 self.selected = Some(3);
+            }
+            "fill" => {
+                self.tool = Tool::Fill;
+                if let Some(Annotation::Rect { fill, .. }) = self.shapes.get_mut(3) {
+                    *fill = Some([0xFF, 0xCC, 0x00]);
+                }
+                let (cx, cy, r) = (w * 0.3, h * 0.35, h.min(w) * 0.2);
+                let points = (0..40)
+                    .map(|i| {
+                        let t = i as f32 / 40.0 * std::f32::consts::TAU;
+                        let wobble = 1.0 + 0.25 * (t * 5.0).sin();
+                        (cx + r * wobble * t.cos(), cy + r * wobble * t.sin())
+                    })
+                    .collect();
+                self.shapes.push(Annotation::Pen {
+                    points,
+                    color: self.color,
+                    width: s,
+                    fill: Some([0x00, 0x7A, 0xFF]),
+                });
             }
             "text" => {
                 self.tool = Tool::Text;

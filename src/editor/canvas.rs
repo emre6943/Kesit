@@ -43,9 +43,10 @@ impl Mapping {
     }
 }
 
-/// Rasterised highlighter strokes, kept while they stay on screen unchanged.
+/// Rasterised highlighter strokes and pen-loop fills, kept while they stay
+/// on screen unchanged.
 #[derive(Default)]
-pub(super) struct HighlightTiles {
+pub(super) struct Tiles {
     frame: Cell<u64>,
     tiles: RefCell<HashMap<u64, CachedTile>>,
 }
@@ -56,7 +57,7 @@ struct CachedTile {
     last_used: u64,
 }
 
-impl HighlightTiles {
+impl Tiles {
     fn begin_frame(&self) {
         let frame = self.frame.get() + 1;
         self.frame.set(frame);
@@ -65,7 +66,7 @@ impl HighlightTiles {
             .retain(|_, tile| tile.last_used + 1 >= frame);
     }
 
-    fn get(
+    fn highlight(
         &self,
         ctx: &egui::Context,
         points: &[Pt],
@@ -73,22 +74,42 @@ impl HighlightTiles {
         width: f32,
         device_scale: f32,
     ) -> Option<(egui::TextureId, shapes::Bounds)> {
-        let mut hasher = DefaultHasher::new();
-        for p in points {
-            (p.0.to_bits(), p.1.to_bits()).hash(&mut hasher);
-        }
-        (color, width.to_bits(), device_scale.to_bits()).hash(&mut hasher);
-        let key = hasher.finish();
+        let key = tile_key(
+            points,
+            (0u8, color, width.to_bits(), device_scale.to_bits()),
+        );
+        self.get(ctx, key, || {
+            annotate::highlight_tile(points, color, width, device_scale)
+        })
+    }
 
+    fn fill(
+        &self,
+        ctx: &egui::Context,
+        points: &[Pt],
+        color: [u8; 3],
+        device_scale: f32,
+    ) -> Option<(egui::TextureId, shapes::Bounds)> {
+        let key = tile_key(points, (1u8, color, device_scale.to_bits()));
+        self.get(ctx, key, || {
+            annotate::fill_tile(points, color, device_scale)
+        })
+    }
+
+    fn get(
+        &self,
+        ctx: &egui::Context,
+        key: u64,
+        make: impl FnOnce() -> Option<annotate::Tile>,
+    ) -> Option<(egui::TextureId, shapes::Bounds)> {
         let mut tiles = self.tiles.borrow_mut();
         let tile = match tiles.entry(key) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let tile = annotate::highlight_tile(points, color, width, device_scale)?;
+                let tile = make()?;
                 let image =
                     egui::ColorImage::from_rgba_premultiplied(tile.size, &tile.premultiplied_rgba);
-                let texture =
-                    ctx.load_texture("kesit-highlight", image, egui::TextureOptions::LINEAR);
+                let texture = ctx.load_texture("kesit-tile", image, egui::TextureOptions::LINEAR);
                 let max = (tile.origin.0 + tile.extent.0, tile.origin.1 + tile.extent.1);
                 entry.insert(CachedTile {
                     texture,
@@ -102,6 +123,15 @@ impl HighlightTiles {
     }
 }
 
+fn tile_key(points: &[Pt], extra: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for p in points {
+        (p.0.to_bits(), p.1.to_bits()).hash(&mut hasher);
+    }
+    extra.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Pointer tolerance for grabbing shapes and handles, in screen points.
 const GRAB_TOL: f32 = 6.0;
 /// Side of a square resize handle, in screen points.
@@ -109,7 +139,7 @@ const HANDLE: f32 = 8.0;
 const TEXT_EDIT_ID: &str = "kesit-text-draft";
 
 pub(super) fn show(ed: &mut Editor, ui: &mut egui::Ui) {
-    ed.highlight_tiles.begin_frame();
+    ed.tiles.begin_frame();
     let avail = ui.max_rect();
     let resp = ui.allocate_rect(avail, Sense::click_and_drag());
     let image_points = (
@@ -225,6 +255,9 @@ fn handle_pointer(ed: &mut Editor, ui: &egui::Ui, resp: &egui::Response, map: Ma
 }
 
 fn hover_cursor(ed: &Editor, p: Pt, map: Mapping) -> CursorIcon {
+    if ed.tool == Tool::Fill {
+        return CursorIcon::Crosshair;
+    }
     match grab_at(ed, p, map) {
         Some((_, grab)) if ed.draft.is_none() => cursor_for(grab),
         _ => match ed.tool {
@@ -250,6 +283,10 @@ fn press(ed: &mut Editor, p: Pt, map: Mapping) {
         }
         return;
     }
+    if ed.tool == Tool::Fill {
+        ed.fill_at(p);
+        return;
+    }
     if let Some((index, grab)) = grab_at(ed, p, map) {
         ed.selected = Some(index);
         ed.drag = Some(Drag::Edit {
@@ -273,7 +310,7 @@ fn new_shape(ed: &Editor, p: Pt) -> Option<Annotation> {
     let color = ed.color;
     let width = ed.stroke_px();
     match ed.tool {
-        Tool::Select | Tool::Text => None,
+        Tool::Select | Tool::Text | Tool::Fill => None,
         Tool::Arrow => Some(Annotation::Arrow {
             from: p,
             to: p,
@@ -285,17 +322,20 @@ fn new_shape(ed: &Editor, p: Pt) -> Option<Annotation> {
             b: p,
             color,
             width,
+            fill: None,
         }),
         Tool::Ellipse => Some(Annotation::Ellipse {
             a: p,
             b: p,
             color,
             width,
+            fill: None,
         }),
         Tool::Pen => Some(Annotation::Pen {
             points: vec![p],
             color,
             width,
+            fill: None,
         }),
         Tool::Highlighter => Some(Annotation::Highlight {
             points: vec![p],
@@ -447,19 +487,42 @@ fn paint(ed: &Editor, painter: &egui::Painter, shape: &Annotation, map: Mapping)
                 Stroke::NONE,
             ));
         }
-        Annotation::Rect { a, b, color, width } => {
+        Annotation::Rect {
+            a,
+            b,
+            color,
+            width,
+            fill,
+        } => {
+            let rect = map.rect(annotate::norm_rect(*a, *b));
+            if let Some(fill) = fill {
+                painter.rect_filled(rect, 0.0, color32(*fill));
+            }
             painter.rect_stroke(
-                map.rect(annotate::norm_rect(*a, *b)),
+                rect,
                 0.0,
                 Stroke::new(width * k, color32(*color)),
                 StrokeKind::Middle,
             );
         }
-        Annotation::Ellipse { a, b, color, width } => {
-            let pts = annotate::ellipse_points(*a, *b, 96)
+        Annotation::Ellipse {
+            a,
+            b,
+            color,
+            width,
+            fill,
+        } => {
+            let pts: Vec<Pos2> = annotate::ellipse_points(*a, *b, 96)
                 .into_iter()
                 .map(|p| map.to_screen(p))
                 .collect();
+            if let Some(fill) = fill {
+                painter.add(Shape::convex_polygon(
+                    pts.clone(),
+                    color32(*fill),
+                    Stroke::NONE,
+                ));
+            }
             painter.add(Shape::closed_line(
                 pts,
                 Stroke::new(width * k, color32(*color)),
@@ -469,7 +532,17 @@ fn paint(ed: &Editor, painter: &egui::Painter, shape: &Annotation, map: Mapping)
             points,
             color,
             width,
+            fill,
         } => {
+            if let Some(fill) = fill {
+                let device_scale = k * painter.ctx().pixels_per_point();
+                if let Some((texture, bounds)) =
+                    ed.tiles.fill(painter.ctx(), points, *fill, device_scale)
+                {
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    painter.image(texture, map.rect(bounds), uv, Color32::WHITE);
+                }
+            }
             let c = color32(*color);
             let r = width * k / 2.0;
             if let Some(first) = points.first() {
@@ -490,8 +563,8 @@ fn paint(ed: &Editor, painter: &egui::Painter, shape: &Annotation, map: Mapping)
         } => {
             let device_scale = k * painter.ctx().pixels_per_point();
             if let Some((texture, bounds)) =
-                ed.highlight_tiles
-                    .get(painter.ctx(), points, *color, *width, device_scale)
+                ed.tiles
+                    .highlight(painter.ctx(), points, *color, *width, device_scale)
             {
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 painter.image(texture, map.rect(bounds), uv, Color32::WHITE);

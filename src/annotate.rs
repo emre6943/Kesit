@@ -28,10 +28,11 @@ pub enum Tool {
     Highlighter,
     Text,
     Pixelate,
+    Fill,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 8] = [
+    pub const ALL: [Tool; 9] = [
         Tool::Select,
         Tool::Arrow,
         Tool::Rect,
@@ -40,6 +41,7 @@ impl Tool {
         Tool::Highlighter,
         Tool::Text,
         Tool::Pixelate,
+        Tool::Fill,
     ];
 
     pub fn label(self) -> &'static str {
@@ -52,6 +54,7 @@ impl Tool {
             Tool::Highlighter => "Highlighter",
             Tool::Text => "Text",
             Tool::Pixelate => "Pixelate",
+            Tool::Fill => "Fill",
         }
     }
 
@@ -66,6 +69,7 @@ impl Tool {
             Tool::Highlighter => "highlighter",
             Tool::Text => "text",
             Tool::Pixelate => "pixelate",
+            Tool::Fill => "fill",
         }
     }
 
@@ -90,17 +94,24 @@ pub enum Annotation {
         b: Pt,
         color: [u8; 3],
         width: f32,
+        /// Opaque fill painted under the outline (the Fill tool).
+        fill: Option<[u8; 3]>,
     },
     Ellipse {
         a: Pt,
         b: Pt,
         color: [u8; 3],
         width: f32,
+        /// Opaque fill painted under the outline (the Fill tool).
+        fill: Option<[u8; 3]>,
     },
+    /// With a fill, the stroke is treated as a closed loop (last point back
+    /// to the first) and its inside is painted under the stroke.
     Pen {
         points: Vec<Pt>,
         color: [u8; 3],
         width: f32,
+        fill: Option<[u8; 3]>,
     },
     /// A wide translucent stroke with flat ends.
     Highlight {
@@ -378,8 +389,27 @@ fn stroke_highlight(
     }
 }
 
-/// A highlighter stroke rasterised on its own, for the preview.
-pub struct HighlightTile {
+/// Fills the polygon through `points` (closed back to the first point) with
+/// the non-zero rule, so every area the loop goes around is painted.
+fn fill_loop(pixmap: &mut Pixmap, points: &[Pt], color: [u8; 3], transform: Transform) {
+    let [first, rest @ ..] = points else { return };
+    if rest.len() < 2 {
+        return;
+    }
+    let mut pb = PathBuilder::new();
+    pb.move_to(first.0, first.1);
+    for p in rest {
+        pb.line_to(p.0, p.1);
+    }
+    pb.close();
+    if let Some(path) = pb.finish() {
+        pixmap.fill_path(&path, &paint_for(color), FillRule::Winding, transform, None);
+    }
+}
+
+/// A highlighter stroke or a pen loop's fill rasterised on its own, for the
+/// preview.
+pub struct Tile {
     /// Top-left corner in image pixels.
     pub origin: Pt,
     /// Extent in image pixels.
@@ -394,16 +424,34 @@ const MAX_TILE_SIDE: f32 = 4096.0;
 ///
 /// The preview draws this instead of a translucent polyline, which would
 /// blend twice wherever the stroke overlaps itself.
-pub fn highlight_tile(
-    points: &[Pt],
-    color: [u8; 3],
-    width: f32,
-    scale: f32,
-) -> Option<HighlightTile> {
+pub fn highlight_tile(points: &[Pt], color: [u8; 3], width: f32, scale: f32) -> Option<Tile> {
     if points.len() < 2 {
         return None;
     }
-    let margin = width / 2.0 + 1.0;
+    tile(points, width / 2.0 + 1.0, scale, |pixmap, transform| {
+        stroke_highlight(pixmap, points, color, width, transform);
+    })
+}
+
+/// Rasterises the fill of a pen loop at `scale` device pixels per image
+/// pixel. The preview cannot fill a concave polygon with egui shapes.
+pub fn fill_tile(points: &[Pt], color: [u8; 3], scale: f32) -> Option<Tile> {
+    if points.len() < 3 {
+        return None;
+    }
+    tile(points, 1.0, scale, |pixmap, transform| {
+        fill_loop(pixmap, points, color, transform);
+    })
+}
+
+/// A pixmap covering `points` plus `margin`, drawn by `draw` in image
+/// coordinates (the transform maps them into the tile).
+fn tile(
+    points: &[Pt],
+    margin: f32,
+    scale: f32,
+    draw: impl FnOnce(&mut Pixmap, Transform),
+) -> Option<Tile> {
     let (mut min, mut max) = (points[0], points[0]);
     for p in points {
         min = (min.0.min(p.0), min.1.min(p.1));
@@ -416,8 +464,8 @@ pub fn highlight_tile(
     let h = (extent.1 * scale).ceil().max(1.0) as u32;
     let mut pixmap = Pixmap::new(w, h)?;
     let transform = Transform::from_translate(-origin.0, -origin.1).post_scale(scale, scale);
-    stroke_highlight(&mut pixmap, points, color, width, transform);
-    Some(HighlightTile {
+    draw(&mut pixmap, transform);
+    Some(Tile {
         origin,
         extent: (w as f32 / scale, h as f32 / scale),
         size: [w as usize, h as usize],
@@ -455,17 +503,35 @@ fn draw(pixmap: &mut Pixmap, font: &FontRef<'_>, annotation: &Annotation) {
                 pixmap.fill_path(&path, &paint, FillRule::Winding, identity, None);
             }
         }
-        Annotation::Rect { a, b, color, width } => {
+        Annotation::Rect {
+            a,
+            b,
+            color,
+            width,
+            fill,
+        } => {
             let ((x0, y0), (x1, y1)) = norm_rect(*a, *b);
             if let Some(rect) = Rect::from_ltrb(x0, y0, x1, y1) {
                 let path = PathBuilder::from_rect(rect);
+                if let Some(fill) = fill {
+                    pixmap.fill_path(&path, &paint_for(*fill), FillRule::Winding, identity, None);
+                }
                 let stroke = stroke_for(*width, LineCap::Butt, LineJoin::Miter);
                 pixmap.stroke_path(&path, &paint_for(*color), &stroke, identity, None);
             }
         }
-        Annotation::Ellipse { a, b, color, width } => {
+        Annotation::Ellipse {
+            a,
+            b,
+            color,
+            width,
+            fill,
+        } => {
             let ((x0, y0), (x1, y1)) = norm_rect(*a, *b);
             if let Some(path) = Rect::from_ltrb(x0, y0, x1, y1).and_then(PathBuilder::from_oval) {
+                if let Some(fill) = fill {
+                    pixmap.fill_path(&path, &paint_for(*fill), FillRule::Winding, identity, None);
+                }
                 let stroke = stroke_for(*width, LineCap::Round, LineJoin::Round);
                 pixmap.stroke_path(&path, &paint_for(*color), &stroke, identity, None);
             }
@@ -474,7 +540,11 @@ fn draw(pixmap: &mut Pixmap, font: &FontRef<'_>, annotation: &Annotation) {
             points,
             color,
             width,
+            fill,
         } => {
+            if let Some(fill) = fill {
+                fill_loop(pixmap, points, *fill, identity);
+            }
             let paint = paint_for(*color);
             match points.as_slice() {
                 [] => {}
@@ -642,11 +712,71 @@ mod tests {
             b: (20.0, 30.0),
             color: RED,
             width: 4.0,
+            fill: None,
         };
         let out = render(&base(), std::slice::from_ref(&a)).expect("render");
         assert!(*out.get_pixel(20, 60) != WHITE, "left edge");
         assert_eq!(*out.get_pixel(60, 65), WHITE, "interior is not filled");
         check(a, (18, 28, 102, 102));
+    }
+
+    #[test]
+    fn fill_paints_inside_under_the_outline() {
+        const BLUE: [u8; 3] = [0, 0, 255];
+        let rect = Annotation::Rect {
+            a: (20.0, 20.0),
+            b: (100.0, 100.0),
+            color: RED,
+            width: 4.0,
+            fill: Some(BLUE),
+        };
+        let out = render(&base(), &[rect]).expect("render");
+        assert_eq!(out.get_pixel(60, 60).0, [0, 0, 255, 255], "rect interior");
+        assert!(out.get_pixel(20, 60)[0] > 200, "outline stays on top");
+        assert_eq!(*out.get_pixel(110, 60), WHITE, "outside untouched");
+
+        let ellipse = Annotation::Ellipse {
+            a: (20.0, 20.0),
+            b: (100.0, 100.0),
+            color: RED,
+            width: 4.0,
+            fill: Some(BLUE),
+        };
+        let out = render(&base(), &[ellipse]).expect("render");
+        assert_eq!(
+            out.get_pixel(60, 60).0,
+            [0, 0, 255, 255],
+            "ellipse interior"
+        );
+        assert_eq!(*out.get_pixel(23, 23), WHITE, "corner outside the ellipse");
+
+        // An open pen stroke is closed back to its start: an L-shaped loop.
+        let pen = Annotation::Pen {
+            points: vec![(20.0, 20.0), (100.0, 20.0), (100.0, 100.0)],
+            color: RED,
+            width: 2.0,
+            fill: Some(BLUE),
+        };
+        let out = render(&base(), &[pen]).expect("render");
+        assert_eq!(out.get_pixel(80, 40).0, [0, 0, 255, 255], "inside the loop");
+        assert_eq!(*out.get_pixel(40, 80), WHITE, "outside the loop");
+    }
+
+    #[test]
+    fn fill_tile_matches_export_coverage() {
+        let pts = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)];
+        let tile = fill_tile(&pts, RED, 1.0).expect("tile");
+        let [w, _] = tile.size;
+        let (cx, cy) = (
+            (20.0 - tile.origin.0) as usize,
+            (20.0 - tile.origin.1) as usize,
+        );
+        let i = (cy * w + cx) * 4;
+        assert_eq!(&tile.premultiplied_rgba[i..i + 4], &[255, 0, 0, 255]);
+        assert!(
+            fill_tile(&pts[..2], RED, 1.0).is_none(),
+            "two points enclose nothing"
+        );
     }
 
     #[test]
@@ -656,6 +786,7 @@ mod tests {
             b: (120.0, 80.0),
             color: RED,
             width: 4.0,
+            fill: None,
         };
         let out = render(&base(), std::slice::from_ref(&a)).expect("render");
         assert!(*out.get_pixel(70, 20) != WHITE, "top of ellipse");
@@ -671,6 +802,7 @@ mod tests {
                 points: vec![(20.0, 20.0), (60.0, 40.0), (100.0, 20.0)],
                 color: RED,
                 width: 5.0,
+                fill: None,
             },
             (18, 18, 102, 42),
         );
@@ -679,6 +811,7 @@ mod tests {
                 points: vec![(50.0, 50.0)],
                 color: RED,
                 width: 8.0,
+                fill: None,
             },
             (46, 46, 54, 54),
         );
@@ -805,12 +938,14 @@ mod tests {
             b: (120.0, 120.0),
             color: RED,
             width: 2.0,
+            fill: None,
         };
         let thick = Annotation::Rect {
             a: (20.0, 20.0),
             b: (120.0, 120.0),
             color: RED,
             width: 8.0,
+            fill: None,
         };
         let n_thin = changed_in(&render(&base(), &[thin]).expect("render"), 0, 0, W, H);
         let n_thick = changed_in(&render(&base(), &[thick]).expect("render"), 0, 0, W, H);
@@ -844,6 +979,7 @@ mod tests {
                 a: (1.0, 1.0),
                 b: (1.5, 1.5),
                 color: RED,
+                fill: None,
                 width: 2.0
             }
             .is_degenerate()

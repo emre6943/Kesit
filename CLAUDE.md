@@ -113,7 +113,7 @@ in README.md; mount the repo read-only and set `CARGO_TARGET_DIR=/tmp/target`).
   `requested_width`).
 - **UI checks without stealing focus:** debug builds honour `KESIT_DEBUG_SHOT=<png>` (render,
   write the frame, close; never activates), `KESIT_DEBUG_THEME=light|dark`,
-  `KESIT_DEBUG_DEMO=select|text`. Do not drive the real mouse/keyboard on a machine in use.
+  `KESIT_DEBUG_DEMO=select|text|fill`. Do not drive the real mouse/keyboard on a machine in use.
 - **Annotations are stored in image pixels**; stroke widths are screen points × capture scale, so
   preview and export share geometry. Keep `editor::canvas::paint` and `annotate::render` in step.
 - **Autostart is only written from an `.app` bundle on macOS** (and never from `target/`), so dev

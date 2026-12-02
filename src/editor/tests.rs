@@ -277,6 +277,7 @@ fn tool_shortcuts() {
         (Key::V, Tool::Select),
         (Key::H, Tool::Highlighter),
         (Key::B, Tool::Pixelate),
+        (Key::F, Tool::Fill),
         (Key::T, Tool::Text),
     ] {
         h.key(key, Modifiers::NONE);
@@ -297,6 +298,38 @@ fn highlighter_and_pixelate_draw() {
     h.drag((250.0, 20.0), (350.0, 80.0));
     assert!(matches!(h.ed.shapes[0], Annotation::Highlight { .. }));
     assert!(matches!(h.ed.shapes[1], Annotation::Pixelate { .. }));
+}
+
+#[test]
+fn fill_tool_fills_toggles_and_undoes() {
+    let mut h = Harness::new();
+    h.rect_at((20.0, 20.0), (120.0, 80.0));
+    h.ed.tool = Tool::Fill;
+    h.ed.color = [0, 0, 255];
+    let fill = |h: &Harness| match h.ed.shapes[0] {
+        Annotation::Rect { fill, .. } => fill,
+        _ => panic!("not a rect"),
+    };
+    h.click((70.0, 50.0));
+    assert_eq!(fill(&h), Some([0, 0, 255]));
+    assert_eq!(h.ed.shapes.len(), 1, "fill never creates a shape");
+    // Same colour again removes the fill; another colour replaces it.
+    h.click((70.0, 50.0));
+    assert_eq!(fill(&h), None);
+    h.ed.color = [0, 255, 0];
+    h.click((70.0, 50.0));
+    assert_eq!(fill(&h), Some([0, 255, 0]));
+    h.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(fill(&h), None);
+    // A click outside every shape does nothing.
+    h.click((300.0, 150.0));
+    assert_eq!(fill(&h), None);
+    // Filled, the rectangle moves when dragged from its inside.
+    h.ed.tool = Tool::Fill;
+    h.click((70.0, 50.0));
+    h.ed.tool = Tool::Rect;
+    h.drag((70.0, 50.0), (80.0, 60.0));
+    assert_eq!(h.ed.shapes.len(), 1, "dragging a filled shape moves it");
 }
 
 #[test]
