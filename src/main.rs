@@ -17,8 +17,10 @@ mod hotkey;
 mod icons;
 mod lock;
 mod platform;
+mod record;
 mod settings;
 mod shapes;
+mod video;
 
 use std::process::ExitCode;
 use std::time::Duration;
