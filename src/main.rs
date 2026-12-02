@@ -1,8 +1,9 @@
 //! Kesit: a lightweight screenshot and annotation tool.
 //!
-//! `kesit` runs the tray daemon, `kesit capture` takes a screenshot and opens
-//! the editor, `kesit edit <image>` opens the editor on a file, `kesit
-//! settings` opens the settings window.
+//! `kesit` runs the tray daemon, `kesit capture` takes a screenshot (or,
+//! with a right-drag, records the screen) and opens the editor, `kesit edit
+//! <image>` opens the editor on a file, `kesit view <video>` opens the
+//! viewer on a recording, `kesit settings` opens the settings window.
 
 mod annotate;
 mod autostart;
@@ -17,8 +18,10 @@ mod hotkey;
 mod icons;
 mod lock;
 mod platform;
+mod record;
 mod settings;
 mod shapes;
+mod video;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -31,6 +34,7 @@ Commands:
   capture    Freeze every monitor and annotate a selection
   settings   Open the settings window
   edit FILE  Open the editor on an existing image
+  view FILE  Open the viewer on a recording (MP4; macOS)
 
 Options:
   -h, --help     Show this help
@@ -56,6 +60,12 @@ fn main() -> ExitCode {
             Some(path) => capture::edit_file(std::path::Path::new(path)),
             None => Err(anyhow::anyhow!("edit needs an image path")),
         },
+        Some("view") => match args.get(1) {
+            Some(path) => capture::view_file(std::path::Path::new(path)),
+            None => Err(anyhow::anyhow!("view needs a video path")),
+        },
+        #[cfg(debug_assertions)]
+        Some("__control-demo") => record::demo_control(),
         #[cfg(target_os = "linux")]
         Some("__clipboard-hold") => export::linux_hold::run(),
         Some("-h" | "--help" | "help") => {

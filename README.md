@@ -25,6 +25,8 @@ screen, mark it up, then copy or save it.
 - Exports at the full resolution of the capture.
 - Copies to the clipboard or saves a timestamped PNG.
 - Opens existing images too (`kesit edit <file>`).
+- Records a region of the screen to MP4 (macOS): right-drag instead of drag, then draw on the
+  clip with the same tools; the drawing is burned into every frame when you copy or save it.
 - Makes no network connections.
 
 ## Install
@@ -109,14 +111,25 @@ Start Kesit once (open the app, or run `kesit`). It stays in the menu bar or sys
 **Capture**, **Settings…** and **Quit Kesit**.
 
 Press the hotkey (`Cmd+Shift+S` on macOS, `Ctrl+Shift+S` on Linux) and drag over the area you
-want. Enter or a double-click takes the whole screen, Esc cancels. The editor opens on the
+want. A click without dragging, or Enter, takes the whole screen, Esc cancels. The editor opens on the
 selection; any number of editors can be open at once.
+
+**Recording (macOS):** right-drag instead (a right click without dragging records the whole
+monitor). A recording stays on the monitor where the drag started. A small control below the
+region shows the elapsed time, pause/resume and stop; it and the dashed frame around the region
+are left out of the video. Stop opens the clip in the viewer, which is the editor with a playback
+bar: Space plays and pauses, drag the bar to seek. Annotations stay on screen for the whole clip;
+Copy puts the video file on the clipboard and Save writes
+`Kesit Recording YYYY-MM-DD at HH.MM.SS.mp4` to the save folder, both with the annotations drawn
+on every frame. There is no audio. Unsaved recordings are kept in Kesit's cache folder
+(`~/Library/Caches/kesit/recordings`).
 
 | Command | What it does |
 |---|---|
 | `kesit` | Background process: global hotkey and tray menu. No window, no Dock icon. |
 | `kesit capture` | Freezes every monitor and opens the editor on the selection. |
 | `kesit edit <image>` | Opens the editor on an existing image. Saving writes a new file. |
+| `kesit view <video>` | Opens the viewer on a recording (MP4, macOS). |
 | `kesit settings` | Opens the settings window. |
 
 ### Editor shortcuts
@@ -124,7 +137,7 @@ selection; any number of editors can be open at once.
 | Key | Action |
 |---|---|
 | `V` | Select: click an annotation to select it, drag to move, drag a handle to resize |
-| `A` `R` `O` `P` `H` `T` `B` | Arrow, Rectangle, Ellipse, Pen, Highlighter, Text, Pixelate |
+| `A` `R` `O` `P` `H` `T` `B` `F` | Arrow, Rectangle, Ellipse, Pen, Highlighter, Text, Pixelate, Fill |
 | `1` `2` `3` | Thin, medium, thick stroke |
 | Shift while dragging | Square or circle; a straight line for the pen and highlighter |
 | Delete / Backspace | Delete the selected annotation |
@@ -133,6 +146,9 @@ selection; any number of editors can be open at once.
 | Cmd/Ctrl+C or Enter | Copy the annotated image (and close, by default) |
 | Cmd/Ctrl+S | Save `Kesit YYYY-MM-DD at HH.MM.SS.png` to the save folder (and close, by default) |
 | Esc | Deselect; with nothing selected, close without saving |
+| Space | Play / pause (viewer) |
+
+In the viewer, Copy and Save act on the video (Copy puts the file on the clipboard).
 
 Any tool can grab an existing annotation by its outline; with the Select tool the inside of
 rectangles and ellipses counts too. Picking a colour or stroke width while an annotation is
@@ -140,6 +156,11 @@ selected changes that annotation.
 
 Text: click and type. Enter or a click elsewhere commits, Shift+Enter starts a new line, Esc
 cancels. Double-click a text annotation to edit it again; drag its corner handles to resize it.
+
+Fill: click inside a rectangle, ellipse or pen stroke to paint its inside with the current
+colour, under the outline. A pen stroke counts as closed from its last point back to its first,
+and a click inside nested shapes fills the innermost one. Clicking again with the same colour
+removes the fill. A filled shape can be grabbed by its inside with any tool.
 
 Pixelate replaces the area with blocks averaged over the original pixels, in the preview and in
 the exported image alike, so the hidden detail cannot be recovered from the PNG.
@@ -171,7 +192,8 @@ own default.
 
 ## Permissions on macOS
 
-Kesit needs the **Screen Recording** permission. On the first capture macOS asks for it; allow
+Kesit needs the **Screen Recording** permission, for screenshots and recordings alike. On the
+first capture macOS asks for it; allow
 Kesit under System Settings → Privacy & Security → Screen & System Audio Recording, then quit
 Kesit from the menu bar and open it again. Until then a capture shows only the wallpaper and the
 menu bar. The global hotkey needs no extra permission.
@@ -208,7 +230,7 @@ Turn off **Launch Kesit at login** in Settings and quit Kesit first.
 ## Privacy
 
 Kesit makes no network connections and has no telemetry. Screenshots stay in memory until you
-copy or save them; nothing leaves your machine unless you paste or send it somewhere yourself.
+copy or save them (recordings are written to Kesit's cache folder while they are made); nothing leaves your machine unless you paste or send it somewhere yourself.
 Only the optional install script downloads anything, from this repository's GitHub releases.
 
 ## Contributing

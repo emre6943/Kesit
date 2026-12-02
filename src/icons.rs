@@ -12,6 +12,10 @@ pub enum Icon {
     Redo,
     Copy,
     Save,
+    /// Video playback and recording controls.
+    Play,
+    Pause,
+    Stop,
 }
 
 /// Paints `icon` centred in `rect` (designed on an 18×18 grid).
@@ -119,6 +123,23 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 }
             }
         }
+        Icon::Tool(Tool::Fill) => {
+            // A tipped paint bucket, half full, with a drop falling off its lip.
+            let body = vec![p(2.0, 9.0), p(8.0, 3.0), p(14.0, 9.0), p(8.0, 15.0)];
+            painter.add(Shape::convex_polygon(
+                vec![body[0], body[2], body[3]],
+                color,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::closed_line(body, line));
+            painter.line_segment([p(5.0, 6.0), p(4.0, 1.5)], line);
+            painter.add(Shape::convex_polygon(
+                vec![p(15.5, 10.0), p(17.0, 13.2), p(14.0, 13.2)],
+                color,
+                Stroke::NONE,
+            ));
+            painter.circle_filled(p(15.5, 13.6), 1.5 * s, color);
+        }
         Icon::Undo | Icon::Redo => {
             let flip = icon == Icon::Redo;
             let fx = |x: f32| if flip { 18.0 - x } else { x };
@@ -159,6 +180,29 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 ],
                 line,
             ));
+        }
+        Icon::Play => {
+            painter.add(Shape::convex_polygon(
+                vec![p(5.0, 3.0), p(15.0, 9.0), p(5.0, 15.0)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Pause => {
+            for x in [4.5, 10.5] {
+                painter.rect_filled(
+                    Rect::from_min_size(p(x, 3.5), vec2(3.0 * s, 11.0 * s)),
+                    0.8 * s,
+                    color,
+                );
+            }
+        }
+        Icon::Stop => {
+            painter.rect_filled(
+                Rect::from_min_max(p(4.0, 4.0), p(14.0, 14.0)),
+                1.8 * s,
+                color,
+            );
         }
         Icon::Save => {
             painter.add(Shape::closed_line(

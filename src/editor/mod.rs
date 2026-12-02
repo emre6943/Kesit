@@ -2,8 +2,11 @@
 
 mod canvas;
 mod toolbar;
+mod video;
 
-use anyhow::Result;
+use std::path::Path;
+
+use anyhow::{Result, bail};
 use egui::{Color32, Key, Modifiers, pos2, vec2};
 use image::RgbaImage;
 
@@ -25,21 +28,55 @@ const MIN_WINDOW: (f32, f32) = (toolbar::MIN_WIDTH, 360.0);
 const TOAST_SECS: f64 = 2.5;
 
 pub fn run(image: RgbaImage, image_scale: f32, screen: ScreenRect, config: Config) -> Result<()> {
+    open(image, image_scale, screen, config, None)
+}
+
+/// The viewer: the editor in video mode on the recording at `path`, shown
+/// at `image_scale` video pixels per point and centred on `screen`.
+pub fn run_video(path: &Path, image_scale: f32, screen: ScreenRect, config: Config) -> Result<()> {
+    let player = video::open_player(path)?;
+    let (w, h) = player.size();
+    if w == 0 || h == 0 {
+        bail!("{} has no video", path.display());
+    }
+    // Black until the player delivers the first frame.
+    let image = RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 0, 255]));
+    let state = video::VideoState::new(player, path.to_owned());
+    open(image, image_scale, screen, config, Some(state))
+}
+
+fn open(
+    image: RgbaImage,
+    image_scale: f32,
+    screen: ScreenRect,
+    config: Config,
+    video: Option<video::VideoState>,
+) -> Result<()> {
     let scale = if image_scale.is_finite() && image_scale > 0.0 {
         image_scale
     } else {
         1.0
     };
     let image_points = (image.width() as f32 / scale, image.height() as f32 / scale);
+    let bars = if video.is_some() {
+        TOOLBAR_HEIGHT + video::BAR_HEIGHT
+    } else {
+        TOOLBAR_HEIGHT
+    };
     let (w, h) = geometry::editor_window_size(
         image_points,
-        TOOLBAR_HEIGHT,
+        bars,
         PAD,
         (screen.width, screen.height),
         MIN_WINDOW,
     );
+    let title = if video.is_some() {
+        "Kesit — Recording"
+    } else {
+        "Kesit"
+    };
     let viewport = egui::ViewportBuilder::default()
-        .with_title("Kesit")
+        .with_title(title)
         .with_inner_size(vec2(w, h))
         .with_min_inner_size(vec2(MIN_WINDOW.0, MIN_WINDOW.1))
         .with_position(pos2(
@@ -48,9 +85,10 @@ pub fn run(image: RgbaImage, image_scale: f32, screen: ScreenRect, config: Confi
         ))
         .with_active(!DebugShot::from_env().active())
         .with_resizable(true);
-    gui::run("Kesit", viewport, move |cc| {
+    gui::run(title, viewport, move |cc| {
         let mut editor = Editor::new(&cc.egui_ctx, image, scale, config);
         editor.screen = Some(screen);
+        editor.video = video;
         #[cfg(debug_assertions)]
         editor.debug_demo();
         Box::new(editor)
@@ -98,7 +136,7 @@ struct Toast {
 pub(crate) struct Editor {
     image: RgbaImage,
     textures: Option<Textures>,
-    highlight_tiles: canvas::HighlightTiles,
+    tiles: canvas::Tiles,
     pixel_block: u32,
     /// Physical pixels per logical point at capture time.
     image_scale: f32,
@@ -116,6 +154,8 @@ pub(crate) struct Editor {
     toast: Option<Toast>,
     /// Last window width the toolbar asked for; see `toolbar::show`.
     requested_width: Option<f32>,
+    /// Set in video mode (the recording viewer).
+    video: Option<video::VideoState>,
     frames: u32,
     shot: DebugShot,
 }
@@ -153,6 +193,7 @@ fn tool_key(tool: Tool) -> Key {
         Tool::Highlighter => Key::H,
         Tool::Text => Key::T,
         Tool::Pixelate => Key::B,
+        Tool::Fill => Key::F,
     }
 }
 
@@ -179,7 +220,7 @@ impl Editor {
         Self {
             image,
             textures: None,
-            highlight_tiles: canvas::HighlightTiles::default(),
+            tiles: canvas::Tiles::default(),
             pixel_block,
             image_scale,
             screen: None,
@@ -194,6 +235,7 @@ impl Editor {
             draft: None,
             toast: None,
             requested_width: None,
+            video: None,
             frames: 0,
             shot: DebugShot::from_env(),
         }
@@ -337,6 +379,26 @@ impl Editor {
         });
     }
 
+    /// The Fill tool: paints the innermost rectangle, ellipse or pen loop
+    /// around `p` with the current colour. Clicking a shape already filled
+    /// with that colour removes the fill again.
+    fn fill_at(&mut self, p: Pt) {
+        let Some(index) = shapes::fill_target(&self.shapes, p) else {
+            return;
+        };
+        let rgb = self.color;
+        self.change(|shapes| {
+            if let Some(
+                Annotation::Rect { fill, .. }
+                | Annotation::Ellipse { fill, .. }
+                | Annotation::Pen { fill, .. },
+            ) = shapes.get_mut(index)
+            {
+                *fill = if *fill == Some(rgb) { None } else { Some(rgb) };
+            }
+        });
+    }
+
     fn delete_selected(&mut self) {
         if let Some(i) = self.selected.take() {
             self.change(|shapes| {
@@ -376,6 +438,10 @@ impl Editor {
     }
 
     fn copy(&mut self, ctx: &egui::Context) {
+        if self.video.is_some() {
+            self.copy_video(ctx);
+            return;
+        }
         self.commit_draft();
         match self.rendered().and_then(|img| export::copy_image(&img)) {
             Ok(()) if self.config.close_after_copy => {
@@ -387,6 +453,10 @@ impl Editor {
     }
 
     fn save(&mut self, ctx: &egui::Context) {
+        if self.video.is_some() {
+            self.save_video(ctx);
+            return;
+        }
         self.commit_draft();
         let saved = self
             .rendered()
@@ -440,6 +510,9 @@ impl Editor {
 
     fn canvas_shortcuts(&mut self, ctx: &egui::Context) {
         let command = Modifiers::COMMAND;
+        if self.video.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+            self.toggle_playback();
+        }
         let (copy, esc, enter, redo, undo, delete) = ctx.input_mut(|i| {
             (
                 consume_copy(i),
@@ -524,6 +597,7 @@ impl Editor {
     /// One frame of the editor UI (everything except native window tweaks).
     pub(crate) fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        self.video_frame(&ctx);
         self.shortcuts(&ctx);
         let fill = ui.visuals().panel_fill;
         let border = ui.visuals().widgets.noninteractive.bg_stroke;
@@ -539,6 +613,20 @@ impl Editor {
         let r = bar.response.rect;
         ui.painter()
             .hline(r.x_range(), r.bottom() - border.width / 2.0, border);
+        if self.video.is_some() {
+            let bar = egui::Panel::bottom("playback")
+                .exact_size(video::BAR_HEIGHT)
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::NONE
+                        .fill(fill)
+                        .inner_margin(egui::Margin::symmetric(toolbar::MARGIN, 0)),
+                )
+                .show(ui, |ui| video::bar(self, ui));
+            let r = bar.response.rect;
+            ui.painter()
+                .hline(r.x_range(), r.top() + border.width / 2.0, border);
+        }
         let backdrop = if ui.visuals().dark_mode {
             Color32::from_gray(24)
         } else {
@@ -547,10 +635,12 @@ impl Editor {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(backdrop))
             .show(ui, |ui| canvas::show(self, ui));
+        self.video_repaint(&ctx);
     }
 
-    /// Debug builds only: `KESIT_DEBUG_DEMO=select|text` fills the editor
-    /// with sample annotations, to inspect the UI with `KESIT_DEBUG_SHOT`.
+    /// Debug builds only: `KESIT_DEBUG_DEMO=select|text|fill|video` fills the
+    /// editor with sample annotations, to inspect the UI with
+    /// `KESIT_DEBUG_SHOT`; `video` shows the image as a paused video.
     #[cfg(debug_assertions)]
     fn debug_demo(&mut self) {
         let Ok(mode) = std::env::var("KESIT_DEBUG_DEMO") else {
@@ -580,6 +670,7 @@ impl Editor {
                 b: (w * 0.92, h * 0.4),
                 color: [0x00, 0x7A, 0xFF],
                 width: s,
+                fill: None,
             },
             Annotation::Text {
                 pos: (w * 0.08, h * 0.78),
@@ -592,6 +683,33 @@ impl Editor {
             "select" => {
                 self.tool = Tool::Select;
                 self.selected = Some(3);
+            }
+            "fill" => {
+                self.tool = Tool::Fill;
+                if let Some(Annotation::Rect { fill, .. }) = self.shapes.get_mut(3) {
+                    *fill = Some([0xFF, 0xCC, 0x00]);
+                }
+                let (cx, cy, r) = (w * 0.3, h * 0.35, h.min(w) * 0.2);
+                let points = (0..40)
+                    .map(|i| {
+                        let t = i as f32 / 40.0 * std::f32::consts::TAU;
+                        let wobble = 1.0 + 0.25 * (t * 5.0).sin();
+                        (cx + r * wobble * t.cos(), cy + r * wobble * t.sin())
+                    })
+                    .collect();
+                self.shapes.push(Annotation::Pen {
+                    points,
+                    color: self.color,
+                    width: s,
+                    fill: Some([0x00, 0x7A, 0xFF]),
+                });
+            }
+            "video" => {
+                let player = video::StillPlayer {
+                    size: self.image.dimensions(),
+                    playing: false,
+                };
+                self.video = Some(video::VideoState::new(Box::new(player), "demo.mp4".into()));
             }
             "text" => {
                 self.tool = Tool::Text;
@@ -626,6 +744,7 @@ impl eframe::App for Editor {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.finish_save_on_exit();
         if self.shot.active() {
             return;
         }

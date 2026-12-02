@@ -18,7 +18,7 @@ const SEPARATOR_SPACE: f32 = 10.0;
 pub(super) const MARGIN: i8 = 12;
 /// Narrowest window that shows the whole toolbar, with some air; checked
 /// against the measured width at runtime (see `show`).
-pub(super) const MIN_WIDTH: f32 = 930.0;
+pub(super) const MIN_WIDTH: f32 = 965.0;
 
 pub(super) fn show(ed: &mut Editor, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -80,22 +80,26 @@ pub(super) fn show(ed: &mut Editor, ui: &mut egui::Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             let right_start = ui.cursor().max.x;
+            let what = if ed.video.is_some() { "video" } else { "PNG" };
+            let enabled = !ed.exporting();
             let save_tip = format!(
-                "Save PNG to {} ({}S)",
+                "Save {what} to {} ({}S)",
                 ed.config.save_dir.display(),
                 command_key_label()
             );
-            if action_button(ui, Icon::Save, "Save", false, dark)
+            if action_button(ui, Icon::Save, "Save", false, enabled, dark)
                 .on_hover_text(save_tip)
                 .clicked()
             {
                 ed.save(&ctx);
             }
-            if action_button(ui, Icon::Copy, "Copy", true, dark)
-                .on_hover_text(format!(
-                    "Copy to the clipboard ({}C or Enter)",
-                    command_key_label()
-                ))
+            let copy_tip = if ed.video.is_some() {
+                "Copy the video to the clipboard"
+            } else {
+                "Copy to the clipboard"
+            };
+            if action_button(ui, Icon::Copy, "Copy", true, enabled, dark)
+                .on_hover_text(format!("{copy_tip} ({}C or Enter)", command_key_label()))
                 .clicked()
             {
                 ed.copy(&ctx);
@@ -151,7 +155,7 @@ fn icon_color(ui: &egui::Ui, selected: bool, enabled: bool) -> Color32 {
     }
 }
 
-fn icon_button(
+pub(super) fn icon_button(
     ui: &mut egui::Ui,
     icon: Icon,
     selected: bool,
@@ -180,12 +184,15 @@ fn icon_button(
     resp
 }
 
-/// Copy / Save: icon plus a short label; `primary` is filled with the accent.
+/// Copy / Save: icon plus a short label; `primary` is filled with the
+/// accent. A disabled button is dimmed and ignores clicks (while a video
+/// export runs).
 fn action_button(
     ui: &mut egui::Ui,
     icon: Icon,
     label: &str,
     primary: bool,
+    enabled: bool,
     dark: bool,
 ) -> egui::Response {
     let font = egui::FontId::proportional(13.5);
@@ -194,11 +201,21 @@ fn action_button(
     } else {
         ui.visuals().strong_text_color()
     };
+    let text_color = if enabled {
+        text_color
+    } else {
+        text_color.gamma_multiply(0.5)
+    };
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, text_color);
     let size = vec2(12.0 + 16.0 + 6.0 + galley.size().x + 14.0, 30.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
     let visuals = ui.visuals();
     let fill = if primary {
         let base = gui::accent(dark);
@@ -216,6 +233,11 @@ fn action_button(
     } else {
         visuals.widgets.inactive.weak_bg_fill
     };
+    let fill = if enabled {
+        fill
+    } else {
+        fill.gamma_multiply(0.5)
+    };
     let painter = ui.painter();
     painter.rect_filled(rect, 7.0, fill);
     let icon_rect = Rect::from_center_size(
@@ -228,7 +250,7 @@ fn action_button(
         rect.center().y - galley.size().y / 2.0,
     );
     painter.galley(text_pos, galley, text_color);
-    if resp.hovered() {
+    if resp.hovered() && enabled {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp

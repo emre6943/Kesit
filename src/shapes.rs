@@ -140,37 +140,89 @@ fn inside(p: Pt, (min, max): Bounds, pad: f32) -> bool {
 
 /// True when `p` is on the annotation's ink (within `tol`). With
 /// `interior`, the inside of rectangles and ellipses counts too; filled
-/// shapes (text, pixelate) always count their inside.
+/// shapes (text, pixelate, anything the Fill tool painted) always count
+/// their inside.
 pub fn hit(shape: &Annotation, p: Pt, tol: f32, interior: bool) -> bool {
     let reach = tol + half_width(shape);
     match shape {
         Annotation::Arrow { from, to, .. } => dist_to_segment(p, *from, *to) <= reach,
-        Annotation::Rect { a, b, .. } => {
+        Annotation::Rect { a, b, fill, .. } => {
             let ((x0, y0), (x1, y1)) = annotate::norm_rect(*a, *b);
             let outline = dist_to_polyline(p, &[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]);
-            outline <= reach || (interior && inside(p, ((x0, y0), (x1, y1)), 0.0))
+            outline <= reach || ((interior || fill.is_some()) && encloses(shape, p))
         }
-        Annotation::Ellipse { a, b, .. } => {
+        Annotation::Ellipse { a, b, fill, .. } => {
             let mut ring = annotate::ellipse_points(*a, *b, 64);
             if let Some(first) = ring.first().copied() {
                 ring.push(first);
             }
-            if dist_to_polyline(p, &ring) <= reach {
-                return true;
-            }
+            dist_to_polyline(p, &ring) <= reach
+                || ((interior || fill.is_some()) && encloses(shape, p))
+        }
+        Annotation::Pen { points, fill, .. } => {
+            dist_to_polyline(p, points) <= reach || (fill.is_some() && encloses(shape, p))
+        }
+        Annotation::Highlight { points, .. } => dist_to_polyline(p, points) <= reach,
+        Annotation::Text { .. } | Annotation::Pixelate { .. } => inside(p, bounds(shape), tol),
+    }
+}
+
+/// True when `p` lies inside the area the Fill tool would paint: a
+/// rectangle, an ellipse, or a pen stroke closed back to its first point
+/// (non-zero winding, like the rasteriser).
+pub fn encloses(shape: &Annotation, p: Pt) -> bool {
+    match shape {
+        Annotation::Rect { a, b, .. } => inside(p, annotate::norm_rect(*a, *b), 0.0),
+        Annotation::Ellipse { a, b, .. } => {
             let ((x0, y0), (x1, y1)) = annotate::norm_rect(*a, *b);
             let (rx, ry) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
-            if !interior || rx <= 0.0 || ry <= 0.0 {
+            if rx <= 0.0 || ry <= 0.0 {
                 return false;
             }
             let (nx, ny) = ((p.0 - x0 - rx) / rx, (p.1 - y0 - ry) / ry);
             nx * nx + ny * ny <= 1.0
         }
-        Annotation::Pen { points, .. } | Annotation::Highlight { points, .. } => {
-            dist_to_polyline(p, points) <= reach
-        }
-        Annotation::Text { .. } | Annotation::Pixelate { .. } => inside(p, bounds(shape), tol),
+        Annotation::Pen { points, .. } => points.len() >= 3 && winding_number(p, points) != 0,
+        _ => false,
     }
+}
+
+/// Winding number of the closed polygon `points` around `p`.
+fn winding_number(p: Pt, points: &[Pt]) -> i32 {
+    let mut wn = 0;
+    for (i, a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        // Which side of a→b `p` lies on.
+        let side = (b.0 - a.0) * (p.1 - a.1) - (p.0 - a.0) * (b.1 - a.1);
+        if a.1 <= p.1 {
+            if b.1 > p.1 && side > 0.0 {
+                wn += 1;
+            }
+        } else if b.1 <= p.1 && side < 0.0 {
+            wn -= 1;
+        }
+    }
+    wn
+}
+
+/// The shape the Fill tool paints for a click at `p`: the smallest one
+/// that encloses it, so a click inside a shape nested in another fills the
+/// inner one.
+pub fn fill_target(shapes: &[Annotation], p: Pt) -> Option<usize> {
+    let area = |s: &Annotation| {
+        let ((x0, y0), (x1, y1)) = bounds(s);
+        (x1 - x0) * (y1 - y0)
+    };
+    shapes
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| encloses(s, p))
+        .min_by(|(_, a), (_, b)| {
+            area(a)
+                .partial_cmp(&area(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(i, _)| i)
 }
 
 /// Index of the topmost annotation under `p`.
@@ -346,11 +398,60 @@ mod tests {
             b,
             color: RED,
             width: 4.0,
+            fill: None,
         }
     }
 
     fn close(a: Pt, b: Pt) -> bool {
         (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
+    }
+
+    #[test]
+    fn encloses_and_fill_target_pick_the_innermost_shape() {
+        let outer = rect((0.0, 0.0), (100.0, 100.0));
+        let inner = Annotation::Ellipse {
+            a: (40.0, 40.0),
+            b: (60.0, 60.0),
+            color: RED,
+            width: 2.0,
+            fill: None,
+        };
+        // A "C" drawn with the pen, closed implicitly from (90,90) to (10,10).
+        let pen = Annotation::Pen {
+            points: vec![(10.0, 10.0), (10.0, 90.0), (90.0, 90.0)],
+            color: RED,
+            width: 2.0,
+            fill: None,
+        };
+        assert!(encloses(&pen, (20.0, 70.0)));
+        assert!(!encloses(&pen, (70.0, 20.0)));
+        let shapes = [inner.clone(), outer, pen];
+        assert_eq!(
+            fill_target(&shapes, (50.0, 50.0)),
+            Some(0),
+            "nested ellipse"
+        );
+        assert_eq!(fill_target(&shapes, (20.0, 70.0)), Some(2), "pen loop");
+        assert_eq!(fill_target(&shapes, (95.0, 5.0)), Some(1), "only the rect");
+        assert_eq!(fill_target(&shapes, (200.0, 5.0)), None);
+        // Two points or a highlighter enclose nothing.
+        let line = Annotation::Pen {
+            points: vec![(0.0, 0.0), (50.0, 50.0)],
+            color: RED,
+            width: 2.0,
+            fill: None,
+        };
+        assert!(!encloses(&line, (25.0, 25.0)));
+    }
+
+    #[test]
+    fn filled_shapes_are_hit_inside_with_any_tool() {
+        let mut r = rect((0.0, 0.0), (100.0, 100.0));
+        assert!(!hit(&r, (50.0, 50.0), 2.0, false));
+        if let Annotation::Rect { fill, .. } = &mut r {
+            *fill = Some(RED);
+        }
+        assert!(hit(&r, (50.0, 50.0), 2.0, false));
     }
 
     #[test]
@@ -370,6 +471,7 @@ mod tests {
             b: (100.0, 50.0),
             color: RED,
             width: 2.0,
+            fill: None,
         };
         assert!(hit(&e, (50.0, 1.0), 2.0, false));
         assert!(!hit(&e, (50.0, 25.0), 2.0, false));
@@ -390,6 +492,7 @@ mod tests {
             points: vec![(0.0, 0.0), (50.0, 50.0), (100.0, 0.0)],
             color: RED,
             width: 2.0,
+            fill: None,
         };
         assert!(hit(&pen, (25.0, 26.0), 2.0, false));
         assert!(!hit(&pen, (50.0, 10.0), 2.0, true));
@@ -493,6 +596,7 @@ mod tests {
             points: vec![(0.0, 0.0), (10.0, 5.0), (20.0, 10.0)],
             color: RED,
             width: 2.0,
+            fill: None,
         };
         let Annotation::Pen { points, .. } = drag(&pen, Grab::Resize(Handle::SE), (20.0, 10.0))
         else {

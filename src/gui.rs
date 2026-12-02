@@ -52,6 +52,26 @@ pub fn load_texture(
     img: &image::RgbaImage,
     options: egui::TextureOptions,
 ) -> egui::TextureHandle {
+    ctx.load_texture(name, fitted_color_image(ctx, img, options), options)
+}
+
+/// Replaces the pixels of `texture` with `img`, scaled down like
+/// [`load_texture`]. Used for video frames, which keep one texture.
+pub fn update_texture(
+    ctx: &egui::Context,
+    texture: &mut egui::TextureHandle,
+    img: &image::RgbaImage,
+    options: egui::TextureOptions,
+) {
+    texture.set(fitted_color_image(ctx, img, options), options);
+}
+
+/// `img` as an egui image no larger than the renderer's maximum texture side.
+fn fitted_color_image(
+    ctx: &egui::Context,
+    img: &image::RgbaImage,
+    options: egui::TextureOptions,
+) -> egui::ColorImage {
     let max = ctx.input(|i| i.max_texture_side) as u32;
     let (w, h) = img.dimensions();
     let shown = if w > max || h > max {
@@ -70,8 +90,7 @@ pub fn load_texture(
         std::borrow::Cow::Borrowed(img)
     };
     let size = [shown.width() as usize, shown.height() as usize];
-    let color = egui::ColorImage::from_rgba_unmultiplied(size, shown.as_raw());
-    ctx.load_texture(name, color, options)
+    egui::ColorImage::from_rgba_unmultiplied(size, shown.as_raw())
 }
 
 /// macOS system blue, used for selected tools and primary buttons.

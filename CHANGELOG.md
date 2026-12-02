@@ -6,6 +6,23 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Fill tool (`F`): click inside a rectangle, ellipse or pen loop to fill it with the current
+  colour; click again with the same colour to remove the fill.
+- Screen recording (macOS): right-drag on the capture overlay records that region of one
+  monitor (a right click records the whole monitor) to MP4, without audio. A small control shows
+  the elapsed time with pause/resume and stop; it and the dashed frame around the region are not
+  in the video. Stop opens the viewer: the editor with a playback bar (Space plays and pauses,
+  drag to seek), where annotations are drawn over the whole clip and burned into every frame on
+  Copy (the file goes on the clipboard) or Save (`Kesit Recording … .mp4`).
+- `kesit view <video>` opens the viewer on an existing recording.
+
+### Changed
+
+- A single click in the capture overlay, without dragging, takes the whole monitor it lands on
+  (a double-click was needed before).
+
 ## [0.2.0] - 2026-11-30
 
 - Capture freezes every monitor, not only the one under the cursor: select on any of them, or
