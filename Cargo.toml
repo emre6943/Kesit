@@ -29,7 +29,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 tao = "0.38.0"
 tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
 toml = "1.2.3"
-tray-icon = "0.27.0"
+tray-icon = "0.28.0"
 xcap = "0.9.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
